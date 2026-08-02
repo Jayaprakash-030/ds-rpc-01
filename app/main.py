@@ -1,4 +1,5 @@
 import os
+from typing import List
 from pathlib import Path
 from pydantic import BaseModel
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -116,8 +117,14 @@ def ready():
 def test(user=Depends(authenticate_token)):
     return {"message": f"Hello {user['username']}! You can now chat.", "role": user["role"]}
 
+
+class OneChatHistory(BaseModel):
+    role: str
+    content: str
+
 class ChatRequest(BaseModel):
     message: str
+    history: List[OneChatHistory] = []
 
 # Protected production chat endpoint
 @app.post("/chat")
@@ -134,6 +141,7 @@ def query(
         result = rag_service.get_response(
             message.message,
             user_role=user["role"],
+            history=message.history
         )
     except HTTPException:
         raise

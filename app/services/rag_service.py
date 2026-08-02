@@ -25,11 +25,30 @@ class RAGService:
             },
         )
 
+    def _truncate_chat_history(self, history):
+        normalized=[]
+        for item in history:
+            data = item.model_dump()
+            role=data['role']
+            content=data['content']
+            if role in ("user", "assistant", "human", "ai") and content:
+                normalized.append({"role": role, "content": str(content)})
+
+        max_turns = self.config.max_history_turns
+        return normalized[-max_turns:]
+
     def get_response(
         self,
         query,
         user_role,
+        history=None
     ):
+
+        if history:
+            history = self._truncate_chat_history(history)
+        else:
+            history=[]
+
         k = self.config.top_k
         if user_role.lower() == "c-level":
             search_kwargs = {"k": k}

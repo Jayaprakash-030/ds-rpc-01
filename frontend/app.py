@@ -32,10 +32,20 @@ def bearer_headers(access_token):
     return {"Authorization": f"Bearer {access_token}"}
 
 
-def send_chat_request(prompt, access_token):
+def build_chat_payload(prompt, history):
+    """Build /chat body: current message + prior turns only."""
+    return {
+        "message": prompt,
+        "history": [
+            {"role": m["role"], "content": m["content"]}
+            for m in history
+        ],
+    }
+
+def send_chat_request(prompt, access_token, history):
     response = requests.post(
         f"{BASE_URL}/chat",
-        json={"message": prompt},
+        json=build_chat_payload(prompt, history),
         headers=bearer_headers(access_token),
         timeout=REQUEST_TIMEOUT_SECONDS,
     )
@@ -101,10 +111,13 @@ if prompt := st.chat_input("Ask a question about FinSolve..."):
             st.warning("A request is already in progress. Cancel it or wait.")
         else:
             st.session_state.cancel_requested = False
+            # Snapshot prior turns before appending the new user message
+            prior_history = list(st.session_state.messages)
             st.session_state.inflight_future = st.session_state.executor.submit(
                 send_chat_request,
                 prompt,
                 st.session_state.access_token,
+                prior_history,
             )
 
         # Add user message to history

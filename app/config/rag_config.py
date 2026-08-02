@@ -10,6 +10,11 @@ class RAGConfig:
     temperature: float = 0.0
     max_output_tokens: int = 512
     response_style: str = "default"
+
+    #memory settings
+    max_history_turns: int = 6
+    # max_history_chars: int = 6000
+    enable_query_rewrite: bool = True
     
     # Hybrid retrieval settings
     chunk_size: int = 650
