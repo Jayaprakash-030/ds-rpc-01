@@ -1,13 +1,35 @@
+import os
+from pathlib import Path
 from pydantic import BaseModel
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.security import HTTPBasic, HTTPBasicCredentials, HTTPAuthorizationCredentials, HTTPBearer
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from dotenv import load_dotenv
+
+env_path = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(dotenv_path=env_path)
 
 from app.auth import authenticate_user, create_access_token, decode_access_token
 from app.config.rag_config import RAGConfig
 from app.services.rag_service import RAGService
 
+def rate_limit_key(request:Request):
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        try:
+            user = decode_access_token(auth.removeprefix("Bearer ").strip())
+            if user and user.get("username"):
+                return f"user:{user['username']}"
+        except Exception:
+            pass
+    return f"ip:{get_remote_address(request)}"
 
+limiter=Limiter(key_func=rate_limit_key) # get_remote_address can be the default
 app = FastAPI()
+app.state.limiter=limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 security = HTTPBasic(auto_error=False)
 bearer_security = HTTPBearer(auto_error=False)
 rag_config = RAGConfig()
@@ -52,12 +74,42 @@ def authenticate_token(credentials: HTTPAuthorizationCredentials | None = Depend
 
 # Login endpoint
 @app.post("/login")
-def login(user=Depends(authenticate)):
+@limiter.limit("5/minute")
+def login(request:Request, user=Depends(authenticate)):
     access_token = create_access_token(user['username'], user['role'])
     return {
         "access_token": access_token,
         "token_type": "bearer"
     }
+
+@app.get("/health")
+def health():
+    return {"status":"ok"}
+
+@app.get("/ready")
+def ready():
+    if not os.getenv("OPENAI_API_KEY"):
+        raise HTTPException(status_code=503, detail="OPENAI API KEY is not set")
+
+    try:
+        db_dir = Path(rag_service.vm.persist_directory)
+        if not db_dir.is_dir():
+            raise HTTPException(status_code=503, detail=f"persist directory missing: {db_dir}")
+        ids = rag_service.vectorstore.get(include=[])["ids"]
+        if not ids:
+            raise HTTPException(status_code=503, detail="vector store is empty")
+        return {
+            "status": "ready",
+            "persist_directory": str(db_dir),
+            "chunk_count": len(ids),
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"vector store not ready: {exc}",
+        ) from exc
 
 # Protected test endpoint
 @app.get("/test")
@@ -69,17 +121,29 @@ class ChatRequest(BaseModel):
 
 # Protected production chat endpoint
 @app.post("/chat")
+@limiter.limit("20/minute")
 def query(
+    request:Request,
     message: ChatRequest,
     user=Depends(authenticate_token),
 ):
-    result = rag_service.get_response(
-        message.message,
-        user_role=user["role"],
-    )
+
+    if not message.message or not message.message.strip():
+        raise HTTPException(status_code=400, detail="message must not be empty")
+    try:
+        result = rag_service.get_response(
+            message.message,
+            user_role=user["role"],
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503,
+            detail="Chat service temporarily unavailable. Please try again.")
+
     # Response for frontend: answer + sources (and role for display)
     return {
         "answer": result["answer"],
         "sources": list(dict.fromkeys(doc.metadata.get("source") for doc in result["context"])),
-        "role": user["role"],
-    }
+        "role": user["role"]
+        }

@@ -27,7 +27,7 @@ from app.config.rag_config import RAGConfig
 ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 load_dotenv(ENV_PATH)
 
-DEFAULT_API_URL = "http://localhost:8002/chat_test"
+DEFAULT_API_URL = "http://localhost:8002/chat"
 
 
 def coerce_list(value):

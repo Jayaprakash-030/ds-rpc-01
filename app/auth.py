@@ -89,7 +89,7 @@ def create_access_token(username:str, role:str):
 
 def decode_access_token(token:str):
     secret_key=os.getenv("JWT_SECRET_KEY")
-    algorithm=os.getenv("JWT_ALGORITHM")
+    algorithm=os.getenv("JWT_ALGORITHM", "HS256")
 
     if not secret_key:
         raise ValueError("JWT_SECRET_KEY is not configured")

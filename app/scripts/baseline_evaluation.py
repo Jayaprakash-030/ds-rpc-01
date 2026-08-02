@@ -15,7 +15,7 @@ from app.config.rag_config import RAGConfig
 
 # --- Configuration ---
 # BASE_DIR and REPO_ROOT defined above
-DEFAULT_API_URL = "http://localhost:8000/chat_test"
+DEFAULT_API_URL = "http://localhost:8000/chat"
 DEFAULT_GOLDEN_DATA_PATH = REPO_ROOT / "evals" / "golden_dataset.csv"
 DEFAULT_OUTPUT_PATH = REPO_ROOT / "results" / "quality_baseline_scores.csv"
 

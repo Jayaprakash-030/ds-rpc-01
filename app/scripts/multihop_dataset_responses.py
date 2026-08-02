@@ -15,7 +15,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from app.config.rag_config import RAGConfig
 
-DEFAULT_API_URL = "http://localhost:8000/chat_test"
+DEFAULT_API_URL = "http://localhost:8000/chat"
 DEFAULT_MULTIHOP_DATA_PATH = REPO_ROOT / "evals" / "multihop_dataset.csv"
 DEFAULT_OUTPUT_PATH = REPO_ROOT / "results" / "multihop_baseline_scores.csv"
 
