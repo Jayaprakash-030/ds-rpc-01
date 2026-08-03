@@ -1,0 +1,67 @@
+import duckdb
+
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CSV_PATH = REPO_ROOT / "resources" / "data" / "hr" / "hr_data.csv"
+DB_PATH = REPO_ROOT/ "hr_db" / "employees.duckdb"
+
+def _ensure_employees_table(_conn):
+
+    if not CSV_PATH.is_file():
+        raise FileNotFoundError(f"HR CSV not found: {CSV_PATH}")
+
+    _conn.sql(
+    f'''
+    CREATE OR REPLACE TABLE employees AS
+    SELECT * FROM read_csv_auto('{str(CSV_PATH)}', header=true)
+    '''
+)
+
+_conn=None
+
+def get_connection():
+    global _conn
+    
+    if _conn is None:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)   
+        _conn = duckdb.connect(str(DB_PATH))
+        _ensure_employees_table(_conn)
+    return _conn
+
+def get_schema_description() -> str:
+    """Return a prompt-ready description of the employees table."""
+    conn = get_connection()
+    rows = conn.execute("DESCRIBE employees").fetchall()
+    # DESCRIBE columns: column_name, column_type, null, key, default, extra
+
+    lines = [
+        "Table: employees",
+        "Columns:",
+    ]
+    for row in rows:
+        col_name, col_type = row[0], row[1]
+        lines.append(f"- {col_name} ({col_type})")
+
+    lines.extend(
+        [
+            "",
+            "Notes:",
+            "- manager_id references employees.employee_id (org hierarchy).",
+            "- Use ILIKE or lower() for name matching.",
+            "- For manager chains, use a recursive CTE joining manager_id → employee_id.",
+            "- Only query the employees table. SELECT / WITH only.",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def run_select(conn, query:str, row_limit=50):
+   rel = conn.execute(query)
+   cols = [col[0] for col in rel.description]
+   rows = rel.fetchall()
+   return [dict(zip(cols, row)) for row in rows[:row_limit]]
+
+if __name__=="__main__":
+    conn = get_connection()
+    print(run_select(conn, "SELECT employee_id, full_name FROM employees WHERE manager_id = 'FINEMP1006'"))
