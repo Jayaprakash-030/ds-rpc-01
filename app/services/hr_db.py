@@ -2,9 +2,11 @@ import duckdb
 
 from pathlib import Path
 
+from app.services.sql_guard import validate_select_sql
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CSV_PATH = REPO_ROOT / "resources" / "data" / "hr" / "hr_data.csv"
-DB_PATH = REPO_ROOT/ "hr_db" / "employees.duckdb"
+DB_PATH = REPO_ROOT / "hr_db" / "employees.duckdb"
 
 def _ensure_employees_table(_conn):
 
@@ -56,12 +58,31 @@ def get_schema_description() -> str:
     return "\n".join(lines)
 
 
-def run_select(conn, query:str, row_limit=50):
-   rel = conn.execute(query)
-   cols = [col[0] for col in rel.description]
-   rows = rel.fetchall()
-   return [dict(zip(cols, row)) for row in rows[:row_limit]]
+def run_select(conn, query: str, row_limit: int = 50):
+    safe_sql = validate_select_sql(query, row_limit=row_limit)
+    rel = conn.execute(safe_sql)
+    cols = [col[0] for col in rel.description]
+    rows = rel.fetchall()
+    return [dict(zip(cols, row)) for row in rows[:row_limit]]
 
-if __name__=="__main__":
+
+if __name__ == "__main__":
     conn = get_connection()
-    print(run_select(conn, "SELECT employee_id, full_name FROM employees WHERE manager_id = 'FINEMP1006'"))
+    print(
+        run_select(
+            conn,
+            "SELECT employee_id, full_name FROM employees WHERE manager_id = 'FINEMP1006'",
+        )
+    )
+
+    # Guard smoke checks (should raise ValueError)
+    for bad in (
+        "DELETE FROM employees",
+        "SELECT 1; DROP TABLE employees",
+        "SELECT * FROM read_csv_auto('x.csv')",
+    ):
+        try:
+            validate_select_sql(bad)
+            print(f"UNEXPECTED PASS: {bad}")
+        except ValueError as exc:
+            print(f"rejected ok: {bad!r} -> {exc}")
