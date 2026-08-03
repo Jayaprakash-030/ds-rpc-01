@@ -26,6 +26,9 @@ vector_db/
 node_modules/
 dist/
 build/
+.next/
+.env.local
+.env*.local
 
 results/*.csv
 results/*.json

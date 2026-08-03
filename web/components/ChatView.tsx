@@ -1,0 +1,241 @@
+"use client";
+
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { ApiError, errorMessage, sendChat } from "@/lib/api";
+import type { AuthSession, ChatHistoryMessage, UiMessage } from "@/lib/types";
+
+interface ChatViewProps {
+  session: AuthSession;
+  onLogout: () => void;
+  onSessionExpired: () => void;
+}
+
+function newId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function ChatView({
+  session,
+  onLogout,
+  onSessionExpired,
+}: ChatViewProps) {
+  const [messages, setMessages] = useState<UiMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort("cancel");
+    };
+  }, []);
+
+  function clearChat() {
+    abortRef.current?.abort("cancel");
+    abortRef.current = null;
+    setMessages([]);
+    setError(null);
+    setInfo(null);
+    setLoading(false);
+  }
+
+  function cancelRequest() {
+    if (!abortRef.current) return;
+    abortRef.current.abort("cancel");
+    abortRef.current = null;
+    setLoading(false);
+    setInfo("Request canceled. The server may still finish in the background.");
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    const prompt = input.trim();
+    if (!prompt || loading) return;
+
+    setError(null);
+    setInfo(null);
+
+    const priorHistory: ChatHistoryMessage[] = messages.map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+
+    const userMessage: UiMessage = {
+      id: newId(),
+      role: "user",
+      content: prompt,
+    };
+
+    setMessages((prev) => [...prev, userMessage]);
+    setInput("");
+    setLoading(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const data = await sendChat(
+        session.accessToken,
+        { message: prompt, history: priorHistory },
+        controller.signal,
+      );
+
+      const uniqueSources = Array.from(new Set(data.sources ?? []));
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: newId(),
+          role: "assistant",
+          content: data.answer,
+          sources: uniqueSources,
+        },
+      ]);
+    } catch (err) {
+      if (err instanceof ApiError && err.kind === "abort") {
+        return;
+      }
+      if (err instanceof ApiError && err.kind === "auth") {
+        setError(errorMessage(err));
+        onSessionExpired();
+        return;
+      }
+      setError(errorMessage(err));
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="chat-shell">
+      <aside className="chat-sidebar">
+        <div className="sidebar-brand">
+          <p className="brand-mark">FinSolve</p>
+          <h1>Secure Chat</h1>
+        </div>
+
+        <div className="session-card">
+          <p className="session-label">Signed in</p>
+          <p className="session-user">{session.username}</p>
+          <p className="session-role">
+            Role <span>{session.role}</span>
+          </p>
+        </div>
+
+        <div className="sidebar-actions">
+          <button type="button" className="btn-ghost" onClick={clearChat}>
+            Clear chat
+          </button>
+          <button type="button" className="btn-ghost" onClick={onLogout}>
+            Log out
+          </button>
+        </div>
+      </aside>
+
+      <main className="chat-main">
+        <header className="chat-header">
+          <div>
+            <h2>FinSolve AI Assistant</h2>
+            <p>Ask questions within your authorized document scope.</p>
+          </div>
+        </header>
+
+        <div className="message-list" aria-live="polite">
+          {messages.length === 0 && !loading ? (
+            <div className="empty-state">
+              <p>No messages yet.</p>
+              <p>Ask about FinSolve policies, roles, or portfolio context.</p>
+            </div>
+          ) : null}
+
+          {messages.map((message) => (
+            <article
+              key={message.id}
+              className={`message message-${message.role}`}
+            >
+              <div className="message-meta">
+                {message.role === "user" ? "You" : "Assistant"}
+              </div>
+              <div className="message-body">{message.content}</div>
+              {message.role === "assistant" &&
+              message.sources &&
+              message.sources.length > 0 ? (
+                <details className="sources">
+                  <summary>Sources</summary>
+                  <ul>
+                    {message.sources.map((source) => (
+                      <li key={source}>{source}</li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+            </article>
+          ))}
+
+          {loading ? (
+            <div className="loading-row">
+              <span className="spinner" aria-hidden />
+              <span>Retrieving authorized data…</span>
+              <button
+                type="button"
+                className="btn-ghost btn-compact"
+                onClick={cancelRequest}
+              >
+                Cancel request
+              </button>
+            </div>
+          ) : null}
+
+          <div ref={bottomRef} />
+        </div>
+
+        {(error || info) && (
+          <div className="status-bar">
+            {error ? (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+            {info ? <p className="form-info">{info}</p> : null}
+          </div>
+        )}
+
+        <form className="composer" onSubmit={handleSubmit}>
+          <label className="sr-only" htmlFor="chat-input">
+            Message
+          </label>
+          <textarea
+            id="chat-input"
+            rows={2}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Ask a question about FinSolve…"
+            disabled={loading}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void handleSubmit(e as unknown as FormEvent);
+              }
+            }}
+          />
+          <button
+            className="btn-primary"
+            type="submit"
+            disabled={loading || !input.trim()}
+          >
+            Send
+          </button>
+        </form>
+      </main>
+    </div>
+  );
+}

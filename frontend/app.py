@@ -83,15 +83,26 @@ with st.sidebar:
                 st.session_state.access_token = access_token
                 st.session_state.username = authenticated_username
                 st.session_state.role = authenticated_role
+                st.session_state.messages = []
+                st.session_state.inflight_future = None
+                st.session_state.cancel_requested = False
                 st.success(f"Logged in as {st.session_state.role}")
                 st.rerun()
     else:
         st.write(f"Logged in as: **{st.session_state.username}**")
         st.write(f"Role: `{st.session_state.role}`")
+        if st.button("Clear chat"):
+            st.session_state.messages = []
+            st.session_state.inflight_future = None
+            st.session_state.cancel_requested = False
+            st.rerun()
         if st.button("Logout"):
             st.session_state.access_token = None
             st.session_state.username = None
             st.session_state.role = None
+            st.session_state.messages = []
+            st.session_state.inflight_future = None
+            st.session_state.cancel_requested = False
             st.rerun()
 
 # 4. Main Chat Interface

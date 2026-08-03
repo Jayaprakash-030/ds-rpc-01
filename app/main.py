@@ -3,6 +3,7 @@ from typing import List
 from pathlib import Path
 from pydantic import BaseModel
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBasic, HTTPBasicCredentials, HTTPAuthorizationCredentials, HTTPBearer
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
@@ -15,6 +16,8 @@ load_dotenv(dotenv_path=env_path)
 from app.auth import authenticate_user, create_access_token, decode_access_token
 from app.config.rag_config import RAGConfig
 from app.services.rag_service import RAGService
+
+DEFAULT_CORS_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
 
 def rate_limit_key(request:Request):
     auth = request.headers.get("Authorization", "")
@@ -31,6 +34,20 @@ limiter=Limiter(key_func=rate_limit_key) # get_remote_address can be the default
 app = FastAPI()
 app.state.limiter=limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# Browser CORS for the Next.js app (web/). Comma-separated origins via CORS_ORIGINS.
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 security = HTTPBasic(auto_error=False)
 bearer_security = HTTPBearer(auto_error=False)
 rag_config = RAGConfig()

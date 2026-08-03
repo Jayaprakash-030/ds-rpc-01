@@ -4,18 +4,22 @@ from typing import Optional, List
 from langchain_openai import ChatOpenAI
 from langchain.chains.combine_documents import create_stuff_documents_chain
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langchain_core.documents import Document
 from langchain_community.retrievers import BM25Retriever
 from langchain.retrievers import EnsembleRetriever
 from app.config.rag_config import RAGConfig
 from app.services.vector_store import VectorStoreManager
 
+from pathlib import Path
+PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "finsolve_system.md"
 
 class RAGService:
     def __init__(self, config: Optional[RAGConfig] = None):
         self.config = config or RAGConfig()
         self.vm = VectorStoreManager()
         self.vectorstore = self.vm.create_or_get_vectorstore()
+        self.system_prompt_template = PROMPT_PATH.read_text(encoding="utf-8")
         self.llm = ChatOpenAI(
             model=self.config.llm_model,
             openai_api_key=os.getenv("OPENAI_API_KEY"),
@@ -37,6 +41,44 @@ class RAGService:
         max_turns = self.config.max_history_turns
         return normalized[-max_turns:]
 
+    def _rewrite_query(self, query, history):
+        system_message='''
+Given the chat history and the latest user question, rewrite the latest question as a standalone search query for a document store.
+
+Rules:
+- Include needed context from history (names, topics, entities).
+- If the question is already standalone, return it unchanged.
+- Do NOT answer the question.
+- Return ONLY the rewritten query text.
+        '''
+        messages= [
+            SystemMessage(content=system_message)
+        ]
+        for turn in history:
+            if turn['role'] in ("user", "human"):
+                messages.append(HumanMessage(content=turn['content']))
+            elif turn['role'] in ("assistant", "ai"):
+                messages.append(AIMessage(content=turn['content']))
+        messages.append(HumanMessage(content=query))
+        response = self.llm.invoke(messages)
+        standalone = response.content.strip()
+        return standalone
+
+    def _format_chat_history(self, history) -> str:
+        if not history:
+            return "No prior conversation."
+        lines = []
+        for turn in history:
+            role = turn["role"]
+            if role in ("user", "human"):
+                label = "User"
+            elif role in ("assistant", "ai"):
+                label = "Assistant"
+            else:
+                continue
+            lines.append(f"{label}: {turn['content']}")
+        return "\n".join(lines)
+
     def get_response(
         self,
         query,
@@ -48,6 +90,13 @@ class RAGService:
             history = self._truncate_chat_history(history)
         else:
             history=[]
+
+        standalone_query = query
+        if history and self.config.enable_query_rewrite:
+            try:
+                standalone_query = self._rewrite_query(query, history)
+            except Exception:
+                standalone_query=query
 
         k = self.config.top_k
         if user_role.lower() == "c-level":
@@ -79,19 +128,18 @@ class RAGService:
             )
 
         style = (self.config.response_style or "default").lower()
+        chat_history=self._format_chat_history(history)
         concise_instruction = (
             "Answer concisely in 3-6 sentences unless the user requests more detail. "
         )
-        system_prompt = (
-            "You are an assistant for FinSolve Technologies. "
-            "Use the following pieces of retrieved context to answer the question. "
-            "If you don't know the answer, say you don't know. "
-            + (concise_instruction if style in {"default", "concise"} else "")
-            + "Context: {context}"
+    
+        text = self.system_prompt_template.replace(
+            "{{CONCISE_INSTRUCTION}}",
+            concise_instruction if style in {"default", "concise"} else "",
         )
-        
+
         prompt = ChatPromptTemplate.from_messages([
-            ("system", system_prompt),
+            ("system", text),
             ("human", "{input}"),
         ])
 
@@ -99,10 +147,10 @@ class RAGService:
         question_answer_chain = create_stuff_documents_chain(self.llm, prompt)
 
         t0 = time.time()
-        docs = retriever.invoke(query)
+        docs = retriever.invoke(standalone_query)
         t1 = time.time()
 
-        result = question_answer_chain.invoke({"input": query, "context": docs})
+        result = question_answer_chain.invoke({"input": query, "context": docs, "chat_history": chat_history})
         t2 = time.time()
         answer = result.get("answer") if isinstance(result, dict) else result
         answer_text = str(answer) if answer is not None else ""
