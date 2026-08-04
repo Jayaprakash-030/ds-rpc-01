@@ -1,0 +1,141 @@
+import os
+import json
+from pathlib import Path
+
+from langchain_openai import ChatOpenAI
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from dotenv import load_dotenv
+
+load_dotenv(dotenv_path=".env")
+
+from app.config.rag_config import RAGConfig
+from app.services.hr_db import get_schema_description, run_select, get_connection
+
+SQL_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "sql_system.md"
+HR_QUERY_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "hr_query_system.md"
+
+_SQL_FAILURE_ANSWER = (
+    "I couldn't query the HR data for that question. Please try rephrasing, "
+    "or ask about a specific employee, department, or manager."
+)
+_ANSWER_FAILURE_MESSAGE = (
+    "I retrieved HR data but couldn't format the answer. Please try again."
+)
+
+
+class HRSQLService:
+    def __init__(self):
+        self.config = RAGConfig()
+        self.llm = ChatOpenAI(
+            model=self.config.llm_model,
+            api_key=os.getenv("OPENAI_API_KEY"),
+            temperature=0,
+        )
+        self.sql_system_prompt = SQL_PROMPT_PATH.read_text(encoding="utf-8")
+        self.hr_query_system_prompt = HR_QUERY_PROMPT_PATH.read_text(encoding="utf-8")
+
+    def _generate_sql(self, query: str) -> str:
+        final_sql_system_prompt = self.sql_system_prompt.replace(
+            "{{SCHEMA_DESCRIPTION}}",
+            get_schema_description(),
+        )
+        sql_prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", final_sql_system_prompt),
+                ("human", "{user_input}"),
+            ]
+        )
+        chain = sql_prompt | self.llm | StrOutputParser()
+        return chain.invoke({"user_input": query}).strip()
+
+    def _repair_sql(self, query: str, bad_sql: str, error: str) -> str:
+        """One retry: ask the model to fix SQL using the database/guard error."""
+        final_sql_system_prompt = self.sql_system_prompt.replace(
+            "{{SCHEMA_DESCRIPTION}}",
+            get_schema_description(),
+        )
+        repair_prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", final_sql_system_prompt),
+                (
+                    "human",
+                    "The previous SQL failed. Fix it and output ONLY the corrected SQL.\n\n"
+                    "User question:\n{user_input}\n\n"
+                    "Previous SQL:\n{bad_sql}\n\n"
+                    "Error:\n{error}",
+                ),
+            ]
+        )
+        chain = repair_prompt | self.llm | StrOutputParser()
+        return chain.invoke(
+            {
+                "user_input": query,
+                "bad_sql": bad_sql,
+                "error": error,
+            }
+        ).strip()
+
+    def _run_sql_with_retry(self, query: str):
+        conn = get_connection()
+        sql = self._generate_sql(query)
+        try:
+            return sql, run_select(conn=conn, query=sql)
+        except Exception as first_err:
+            try:
+                repaired = self._repair_sql(query, sql, str(first_err))
+                return repaired, run_select(conn=conn, query=repaired)
+            except Exception:
+                return sql, None
+
+    def _synthesize_answer(self, query: str, sql_results) -> str:
+        sql_results_json = json.dumps(sql_results, indent=2, default=str)
+        hr_query_prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", self.hr_query_system_prompt),
+            ]
+        )
+        chain = hr_query_prompt | self.llm | StrOutputParser()
+        return chain.invoke(
+            {
+                "SQL_RESULTS": sql_results_json,
+                "USER_QUESTION": query,
+            }
+        )
+
+    def get_sql_response(self, query, user_role, history=None):
+        if user_role.lower() not in ("c-level", "hr"):
+            raise PermissionError(
+                f"{user_role} role does not have access to this HR data."
+            )
+
+        try:
+            _sql, sql_results = self._run_sql_with_retry(query)
+        except Exception:
+            return {"answer": _SQL_FAILURE_ANSWER, "sources": []}
+
+        if sql_results is None:
+            return {"answer": _SQL_FAILURE_ANSWER, "sources": []}
+
+        try:
+            answer = self._synthesize_answer(query, sql_results)
+        except Exception:
+            return {"answer": _ANSWER_FAILURE_MESSAGE, "sources": ["hr_data.csv"]}
+
+        return {
+            "answer": answer,
+            "sources": ["hr_data.csv"],
+        }
+
+
+if __name__ == "__main__":
+    hr_sql_service = HRSQLService()
+    llm_response = hr_sql_service.get_sql_response(
+        query=(
+            "What are the employee ids and name of the employess "
+            "who has manager as Aadhya Saxena"
+        ),
+        user_role="hr",
+    )
+    print(llm_response)
+

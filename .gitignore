@@ -21,6 +21,8 @@ venv/
 # Vector DB
 chroma_db/
 vector_db/
+hr_db/
+hr_db/*.duckdb
 
 # Frontend
 node_modules/
