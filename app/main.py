@@ -13,6 +13,9 @@ from dotenv import load_dotenv
 env_path = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(dotenv_path=env_path)
 
+from app.utils.query_router import QueryRouter
+from app.services.hr_sql_service import HRSQLService
+from app.services.chitchat_service import ChitchatService
 from app.auth import authenticate_user, create_access_token, decode_access_token
 from app.config.rag_config import RAGConfig
 from app.services.rag_service import RAGService
@@ -52,6 +55,9 @@ security = HTTPBasic(auto_error=False)
 bearer_security = HTTPBearer(auto_error=False)
 rag_config = RAGConfig()
 rag_service = RAGService(config=rag_config)
+query_router = QueryRouter()
+hr_sql_service = HRSQLService()
+chitchat_service = ChitchatService(config=rag_config)
 
 # Authentication dependency
 def authenticate(credentials: HTTPBasicCredentials | None = Depends(security)):
@@ -154,21 +160,58 @@ def query(
 
     if not message.message or not message.message.strip():
         raise HTTPException(status_code=400, detail="message must not be empty")
-    try:
-        result = rag_service.get_response(
-            message.message,
-            user_role=user["role"],
-            history=message.history
-        )
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(status_code=503,
-            detail="Chat service temporarily unavailable. Please try again.")
 
-    # Response for frontend: answer + sources (and role for display)
-    return {
-        "answer": result["answer"],
-        "sources": list(dict.fromkeys(doc.metadata.get("source") for doc in result["context"])),
-        "role": user["role"]
+    route_result = query_router.getroute(query=message.message)
+    route = route_result['route']
+    if route == "rag":
+        try:
+            result = rag_service.get_response(
+                message.message,
+                user_role=user["role"],
+                history=message.history
+            )
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=503,
+                detail="Chat service temporarily unavailable. Please try again.")
+
+        # Response for frontend: answer + sources (and role for display)
+        return {
+            "answer": result["answer"],
+            "sources": list(dict.fromkeys(doc.metadata.get("source") for doc in result["context"])),
+            "role": user["role"]
+            }
+    elif route == "hr_sql":
+        try:
+            result = hr_sql_service.get_sql_response(
+                query=message.message,
+                user_role=user["role"],
+                history=None
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=503,
+            detail="Chat service is temporarily unavailable. Please try again")
+        return {
+            "answer": result["answer"],
+            "sources": result["sources"],
+            "role": user["role"]
+        }
+    else:
+        # chitchat + any unexpected route: no retrieval, empty sources
+        try:
+            result = chitchat_service.get_response(message.message)
+        except Exception:
+            raise HTTPException(
+                status_code=503,
+                detail="Chat service temporarily unavailable. Please try again.",
+            )
+        return {
+            "answer": result["answer"],
+            "sources": result["sources"],
+            "role": user["role"],
         }

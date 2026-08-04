@@ -6,6 +6,7 @@ from dataclasses import dataclass, asdict
 class RAGConfig:
     # Model Settings
     llm_model: str = "gpt-5.4-mini-2026-03-17"
+    llm_router_model: str = "gpt-5.4-nano-2026-03-17"
     embedding_model: str = "text-embedding-3-small"
     temperature: float = 0.0
     max_output_tokens: int = 512
