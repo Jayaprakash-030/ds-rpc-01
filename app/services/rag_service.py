@@ -171,6 +171,88 @@ Rules:
             },
         }
 
+    def stream_response(self, query, user_role, history=None):
+        """Yield ("sources", list) once, then ("token", str) chunks."""
+        if history:
+            history = self._truncate_chat_history(history)
+        else:
+            history = []
+
+        standalone_query = query
+        if history and self.config.enable_query_rewrite:
+            try:
+                standalone_query = self._rewrite_query(query, history)
+            except Exception:
+                standalone_query = query
+
+        k = self.config.top_k
+        if user_role.lower() == "c-level":
+            search_kwargs = {"k": k}
+        else:
+            search_kwargs = {
+                "k": k,
+                "filter": {"role": {"$in": [user_role.lower(), "general"]}},
+            }
+
+        vector_retriever = self.vectorstore.as_retriever(search_kwargs=search_kwargs)
+        allowed_roles = None
+        if user_role.lower() != "c-level":
+            allowed_roles = [user_role.lower(), "general"]
+        bm25_retriever = self._build_bm25_retriever(
+            self.vectorstore,
+            k,
+            allowed_roles,
+        )
+        if bm25_retriever is None:
+            retriever = vector_retriever
+        else:
+            retriever = EnsembleRetriever(
+                retrievers=[vector_retriever, bm25_retriever],
+                weights=[
+                    1 - self.config.hybrid_weight,
+                    self.config.hybrid_weight,
+                ],
+            )
+
+        style = (self.config.response_style or "default").lower()
+        chat_history = self._format_chat_history(history)
+        concise_instruction = (
+            "Answer concisely in 3-6 sentences unless the user requests more detail. "
+        )
+        text = self.system_prompt_template.replace(
+            "{{CONCISE_INSTRUCTION}}",
+            concise_instruction if style in {"default", "concise"} else "",
+        )
+        prompt = ChatPromptTemplate.from_messages([
+            ("system", text),
+            ("human", "{input}"),
+        ])
+        question_answer_chain = create_stuff_documents_chain(self.llm, prompt)
+        docs = retriever.invoke(standalone_query)
+        sources = list(
+            dict.fromkeys(doc.metadata.get("source") for doc in docs if doc.metadata.get("source"))
+        )
+        yield ("sources", sources)
+
+        prev = ""
+        for chunk in question_answer_chain.stream(
+            {"input": query, "context": docs, "chat_history": chat_history}
+        ):
+            piece = chunk.get("answer") if isinstance(chunk, dict) else chunk
+            if not piece:
+                continue
+            text = str(piece)
+            # Some chain streams yield cumulative text; emit deltas only.
+            if text.startswith(prev):
+                delta = text[len(prev) :]
+                prev = text
+            else:
+                delta = text
+                prev += text
+            if delta:
+                yield ("token", delta)
+
+
     def _build_bm25_retriever(self, vectorstore, k: int, allowed_roles: Optional[List[str]] = None):
         try:
             store = vectorstore.get(include=["documents", "metadatas"])

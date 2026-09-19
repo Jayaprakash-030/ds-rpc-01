@@ -88,15 +88,17 @@ class HRSQLService:
             except Exception:
                 return sql, None
 
-    def _synthesize_answer(self, query: str, sql_results) -> str:
-        sql_results_json = json.dumps(sql_results, indent=2, default=str)
+    def _synthesize_chain(self):
         hr_query_prompt = ChatPromptTemplate.from_messages(
             [
                 ("system", self.hr_query_system_prompt),
             ]
         )
-        chain = hr_query_prompt | self.llm | StrOutputParser()
-        return chain.invoke(
+        return hr_query_prompt | self.llm | StrOutputParser()
+
+    def _synthesize_answer(self, query: str, sql_results) -> str:
+        sql_results_json = json.dumps(sql_results, indent=2, default=str)
+        return self._synthesize_chain().invoke(
             {
                 "SQL_RESULTS": sql_results_json,
                 "USER_QUESTION": query,
@@ -126,6 +128,43 @@ class HRSQLService:
             "answer": answer,
             "sources": ["hr_data.csv"],
         }
+
+    def stream_sql_response(self, query, user_role, history=None):
+        """Yield ("sources", list) once, then ("token", str) chunks.
+
+        Raises PermissionError if role is denied.
+        """
+        if user_role.lower() not in ("c-level", "hr"):
+            raise PermissionError(
+                f"{user_role} role does not have access to this HR data."
+            )
+
+        try:
+            _sql, sql_results = self._run_sql_with_retry(query)
+        except Exception:
+            yield ("sources", [])
+            yield ("token", _SQL_FAILURE_ANSWER)
+            return
+
+        if sql_results is None:
+            yield ("sources", [])
+            yield ("token", _SQL_FAILURE_ANSWER)
+            return
+
+        yield ("sources", ["hr_data.csv"])
+        sql_results_json = json.dumps(sql_results, indent=2, default=str)
+        try:
+            for chunk in self._synthesize_chain().stream(
+                {
+                    "SQL_RESULTS": sql_results_json,
+                    "USER_QUESTION": query,
+                }
+            ):
+                if chunk:
+                    yield ("token", chunk)
+        except Exception:
+            yield ("token", _ANSWER_FAILURE_MESSAGE)
+
 
 
 if __name__ == "__main__":

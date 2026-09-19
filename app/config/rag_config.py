@@ -16,14 +16,13 @@ class RAGConfig:
     max_history_turns: int = 6
     # max_history_chars: int = 6000
     enable_query_rewrite: bool = True
-    
-    # Hybrid retrieval settings
-    chunk_size: int = 650
+
+    chunk_size: int = 1100
     chunk_overlap: int = 100
-    top_k: int = 16
-    hybrid_weight: float = 0.6
-    min_chunk_size: int = 400
-    max_chunk_size: int = 650
+    top_k: int = 4
+    hybrid_weight: float = 0.4
+    min_chunk_size: int = 700
+    max_chunk_size: int = 1100
     max_context_chars: int = 0
     max_doc_chars: int = 0
     

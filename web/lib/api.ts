@@ -187,6 +187,105 @@ export async function sendChat(
   return parseJson<ChatResponse>(response);
 }
 
+export type ChatStreamHandlers = {
+  onToken?: (content: string) => void;
+  onSources?: (sources: string[]) => void;
+  onDone?: (role: string) => void;
+};
+
+/** Stream POST /chat/stream (SSE). Keeps non-streaming sendChat intact. */
+export async function sendChatStream(
+  accessToken: string,
+  body: ChatRequest,
+  handlers: ChatStreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  // Streaming can exceed the normal request timeout; abort still works via signal.
+  const response = await fetchWithTimeout(
+    `${getApiBaseUrl()}/chat/stream`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify(body),
+    },
+    120_000,
+    signal,
+  );
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      throw new ApiError(
+        "Session expired. Please log in again.",
+        "auth",
+        response.status,
+      );
+    }
+    throw new ApiError(
+      `Chat request failed (${response.status}).`,
+      "http",
+      response.status,
+    );
+  }
+
+  if (!response.body) {
+    throw new ApiError("No response body from stream.", "parse");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let sep: number;
+    while ((sep = buffer.indexOf("\n\n")) !== -1) {
+      const rawEvent = buffer.slice(0, sep);
+      buffer = buffer.slice(sep + 2);
+
+      let eventName = "message";
+      const dataLines: string[] = [];
+      for (const line of rawEvent.split("\n")) {
+        if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      if (!dataLines.length) continue;
+
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+
+      if (eventName === "token" && typeof data.content === "string") {
+        handlers.onToken?.(data.content);
+      } else if (eventName === "sources" && Array.isArray(data.sources)) {
+        handlers.onSources?.(
+          data.sources.filter((s): s is string => typeof s === "string"),
+        );
+      } else if (eventName === "done") {
+        handlers.onDone?.(typeof data.role === "string" ? data.role : "");
+      } else if (eventName === "error") {
+        const detail =
+          typeof data.detail === "string"
+            ? data.detail
+            : "Chat service temporarily unavailable. Please try again.";
+        throw new ApiError(detail, "http");
+      }
+    }
+  }
+}
+
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     return error.message;

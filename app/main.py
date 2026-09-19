@@ -1,9 +1,11 @@
+import json
 import os
 from typing import List
 from pathlib import Path
 from pydantic import BaseModel
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials, HTTPAuthorizationCredentials, HTTPBearer
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
@@ -215,3 +217,75 @@ def query(
             "sources": result["sources"],
             "role": user["role"],
         }
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@app.post("/chat/stream")
+@limiter.limit("20/minute")
+def query_stream(
+    request: Request,
+    message: ChatRequest,
+    user=Depends(authenticate_token),
+):
+    if not message.message or not message.message.strip():
+        raise HTTPException(status_code=400, detail="message must not be empty")
+
+    try:
+        route_result = query_router.getroute(query=message.message)
+        route = route_result["route"]
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="Chat service temporarily unavailable. Please try again.",
+        )
+
+    # Fail closed before opening the stream when possible
+    if route == "hr_sql" and user["role"].lower() not in ("c-level", "hr"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"{user['role']} role does not have access to this HR data.",
+        )
+
+    def event_generator():
+        try:
+            if route == "rag":
+                events = rag_service.stream_response(
+                    message.message,
+                    user_role=user["role"],
+                    history=message.history,
+                )
+            elif route == "hr_sql":
+                events = hr_sql_service.stream_sql_response(
+                    query=message.message,
+                    user_role=user["role"],
+                    history=None,
+                )
+            else:
+                events = chitchat_service.stream_response(message.message)
+
+            for kind, payload in events:
+                if kind == "sources":
+                    yield _sse("sources", {"sources": payload})
+                elif kind == "token":
+                    yield _sse("token", {"content": payload})
+            yield _sse("done", {"role": user["role"]})
+        except PermissionError as exc:
+            yield _sse("error", {"detail": str(exc)})
+        except Exception:
+            yield _sse(
+                "error",
+                {"detail": "Chat service temporarily unavailable. Please try again."},
+            )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

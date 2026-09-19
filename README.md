@@ -76,7 +76,8 @@ Open the UI at `http://localhost:3000`. The app should call the API at `NEXT_PUB
 - `GET /health` — liveness
 - `GET /ready` — readiness (API key + vector store)
 - `GET /test` — authenticated bearer-token check
-- `POST /chat` — authenticated role-aware RAG response
+- `POST /chat` — authenticated role-aware RAG response (JSON)
+- `POST /chat/stream` — same chat flow over SSE (`token` / `sources` / `done` / `error`)
 
 ## Configuration
 Production RAG defaults live in `app/config/rag_config.py`:

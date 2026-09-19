@@ -22,13 +22,22 @@ class ChitchatService:
         )
         self.system_prompt = _PROMPT_PATH.read_text(encoding="utf-8")
 
-    def get_response(self, query: str) -> dict:
+    def _chain(self):
         prompt = ChatPromptTemplate.from_messages(
             [
                 ("system", self.system_prompt),
                 ("human", "{user_input}"),
             ]
         )
-        chain = prompt | self.llm | StrOutputParser()
-        answer = chain.invoke({"user_input": query})
+        return prompt | self.llm | StrOutputParser()
+
+    def get_response(self, query: str) -> dict:
+        answer = self._chain().invoke({"user_input": query})
         return {"answer": answer, "sources": []}
+
+    def stream_response(self, query: str):
+        """Yield ("sources", []) once, then ("token", str) chunks."""
+        yield ("sources", [])
+        for chunk in self._chain().stream({"user_input": query}):
+            if chunk:
+                yield ("token", chunk)

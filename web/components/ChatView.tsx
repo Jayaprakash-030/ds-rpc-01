@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { ApiError, errorMessage, sendChat } from "@/lib/api";
+import { ApiError, errorMessage, sendChatStream } from "@/lib/api";
 import type { AuthSession, ChatHistoryMessage, UiMessage } from "@/lib/types";
 
 interface ChatViewProps {
@@ -72,8 +72,13 @@ export function ChatView({
       role: "user",
       content: prompt,
     };
+    const assistantId = newId();
 
-    setMessages((prev) => [...prev, userMessage]);
+    setMessages((prev) => [
+      ...prev,
+      userMessage,
+      { id: assistantId, role: "assistant", content: "", sources: [] },
+    ]);
     setInput("");
     setLoading(true);
 
@@ -81,22 +86,30 @@ export function ChatView({
     abortRef.current = controller;
 
     try {
-      const data = await sendChat(
+      await sendChatStream(
         session.accessToken,
         { message: prompt, history: priorHistory },
+        {
+          onToken: (content) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, content: m.content + content }
+                  : m,
+              ),
+            );
+          },
+          onSources: (sources) => {
+            const uniqueSources = Array.from(new Set(sources));
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, sources: uniqueSources } : m,
+              ),
+            );
+          },
+        },
         controller.signal,
       );
-
-      const uniqueSources = Array.from(new Set(data.sources ?? []));
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: newId(),
-          role: "assistant",
-          content: data.answer,
-          sources: uniqueSources,
-        },
-      ]);
     } catch (err) {
       if (err instanceof ApiError && err.kind === "abort") {
         return;
@@ -107,6 +120,10 @@ export function ChatView({
         return;
       }
       setError(errorMessage(err));
+      // Drop empty assistant bubble on hard failure
+      setMessages((prev) =>
+        prev.filter((m) => !(m.id === assistantId && !m.content)),
+      );
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
@@ -184,7 +201,12 @@ export function ChatView({
           {loading ? (
             <div className="loading-row">
               <span className="spinner" aria-hidden />
-              <span>Retrieving authorized data…</span>
+              <span>
+                {messages.at(-1)?.role === "assistant" &&
+                messages.at(-1)?.content
+                  ? "Generating…"
+                  : "Retrieving authorized data…"}
+              </span>
               <button
                 type="button"
                 className="btn-ghost btn-compact"
