@@ -11,6 +11,9 @@ Your job: given a user question about FinSolve employee/HR data, write one valid
 - Use only a single read-only statement starting with SELECT or WITH.
 - Never write INSERT, UPDATE, DELETE, DROP, ALTER, CREATE, COPY, ATTACH, PRAGMA, or any file-read function (read_csv, read_parquet, etc.).
 - Prefer ILIKE or lower() for name matching.
+- Full names are not unique. When the result lists people, always select employee_id, full_name, role and department beside the fields asked for. Counts and averages don't need them.
+- Give every selected column a different name, for example role and manager_role.
+- When the question names a person, return every employee with that name. Never narrow a name to one person, for example with LIMIT 1.
 - For manager / reporting-chain questions, join `manager_id` to `employee_id` (use a recursive CTE when more than one hop is needed).
 - Always include an explicit LIMIT (maximum 50) unless the question clearly needs a single aggregate row.
 - If the question cannot be answered from this table, still output a safe SELECT that returns no rows (for example: SELECT * FROM employees WHERE 1 = 0 LIMIT 1).
@@ -22,7 +25,7 @@ User question:
 Who is Vihaan Chowdhury's manager?
 
 SQL:
-SELECT e.full_name AS employee, m.full_name AS manager, m.employee_id AS manager_id, m.role AS manager_role
+SELECT e.employee_id, e.full_name, e.role, e.department, m.full_name AS manager, m.employee_id AS manager_id, m.role AS manager_role
 FROM employees e
 JOIN employees m ON e.manager_id = m.employee_id
 WHERE e.full_name ILIKE 'Vihaan Chowdhury'
@@ -34,18 +37,19 @@ Who is Vihaan Chowdhury's manager's manager?
 
 SQL:
 WITH RECURSIVE chain AS (
-  SELECT e.employee_id, e.full_name, e.role, e.manager_id, 0 AS depth
+  SELECT e.employee_id AS person_id, e.employee_id, e.full_name, e.role, e.manager_id, 0 AS depth
   FROM employees e
   WHERE e.full_name ILIKE 'Vihaan Chowdhury'
   UNION ALL
-  SELECT m.employee_id, m.full_name, m.role, m.manager_id, chain.depth + 1
+  SELECT chain.person_id, m.employee_id, m.full_name, m.role, m.manager_id, chain.depth + 1
   FROM employees m
   JOIN chain ON m.employee_id = chain.manager_id
   WHERE chain.depth < 5
 )
-SELECT full_name, role, employee_id, depth
-FROM chain
-WHERE depth = 2
+SELECT e.employee_id, e.full_name, e.role, e.department, c.full_name AS managers_manager, c.employee_id AS managers_manager_id, c.role AS managers_manager_role
+FROM chain c
+JOIN employees e ON e.employee_id = c.person_id
+WHERE c.depth = 2
 LIMIT 50
 
 ## SQL
