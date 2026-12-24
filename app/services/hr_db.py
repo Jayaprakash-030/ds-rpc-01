@@ -35,6 +35,15 @@ def get_connection():
         _conn = conn
     return _conn
 
+def _list_values(conn, column: str) -> str:
+    """Every value in a column, quoted for SQL: 'Finance', 'HR', ..."""
+    rows = conn.execute(
+        f"SELECT DISTINCT {column} FROM employees WHERE {column} IS NOT NULL ORDER BY 1"
+    ).fetchall()
+    values = ", ".join("'" + str(value).replace("'", "''") + "'" for (value,) in rows)
+    # The text goes into a prompt template, where single braces mark a placeholder
+    return values.replace("{", "{{").replace("}", "}}")
+
 def get_schema_description() -> str:
     """Return a prompt-ready description of the employees table."""
     conn = get_connection()
@@ -55,6 +64,9 @@ def get_schema_description() -> str:
             "Notes:",
             "- manager_id references employees.employee_id (org hierarchy).",
             "- Use ILIKE or lower() for name matching.",
+            f"- department is one of: {_list_values(conn, 'department')}.",
+            f"- location is one of: {_list_values(conn, 'location')}.",
+            "- If the user words a department or location differently, use the value from these lists that means the same.",
             "- For manager chains, use a recursive CTE joining manager_id → employee_id.",
             "- Only query the employees table. SELECT / WITH only.",
         ]
