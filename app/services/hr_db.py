@@ -27,8 +27,12 @@ def get_connection():
     
     if _conn is None:
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)   
-        _conn = duckdb.connect(str(DB_PATH))
-        _ensure_employees_table(_conn)
+        conn = duckdb.connect(str(DB_PATH))
+        _ensure_employees_table(conn)
+        # The CSV is loaded, so the database needs no other files from here on.
+        conn.execute("SET enable_external_access = false")
+        conn.execute("SET lock_configuration = true")
+        _conn = conn
     return _conn
 
 def get_schema_description() -> str:
@@ -75,11 +79,24 @@ if __name__ == "__main__":
         )
     )
 
+    # Connection smoke checks (DuckDB itself should refuse these)
+    for bad in (
+        f"SELECT * FROM read_csv('{CSV_PATH}')",
+        "SET lock_configuration = false",
+    ):
+        try:
+            conn.execute(bad)
+            print(f"UNEXPECTED PASS: {bad}")
+        except duckdb.Error as exc:
+            print(f"refused ok: {bad!r} -> {exc}")
+
     # Guard smoke checks (should raise ValueError)
     for bad in (
         "DELETE FROM employees",
         "SELECT 1; DROP TABLE employees",
         "SELECT * FROM read_csv_auto('x.csv')",
+        "SELECT * FROM enable_profiling()",
+        "SELECT * FROM enable_logging()",
     ):
         try:
             validate_select_sql(bad)
