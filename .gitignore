@@ -35,5 +35,6 @@ build/
 
 results/*.csv
 results/*.json
+results/eval_report.md
 results/eval_errors.log
 mlflow_runs/

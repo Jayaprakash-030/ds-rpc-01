@@ -71,6 +71,14 @@ npm run dev
 
 Open the UI at `http://localhost:3000`. The app should call the API at `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`).
 
+## Evaluation
+Stop the backend first (it locks the HR database), then run:
+```bash
+python app/scripts/run_evals.py          # quick: about 235 AI calls
+python app/scripts/run_evals.py --full   # all 74 document questions: about 1,000 AI calls
+```
+This scores the router, HR answers, role access, the AI judge and document answers, and writes `results/eval_report.md`.
+
 ## API endpoints
 - `POST /login` — exchange Basic credentials for a JWT
 - `GET /health` — liveness
