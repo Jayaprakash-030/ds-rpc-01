@@ -95,6 +95,8 @@ if __name__ == "__main__":
         "DELETE FROM employees",
         "SELECT 1; DROP TABLE employees",
         "SELECT * FROM read_csv_auto('x.csv')",
+        "SELECT * FROM enable_profiling()",
+        "SELECT * FROM enable_logging()",
     ):
         try:
             validate_select_sql(bad)
