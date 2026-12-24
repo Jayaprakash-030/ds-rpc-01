@@ -20,6 +20,7 @@ markdown
 # Eval Packages
 ragas>=0.1.7         
 datasets             
+pyarrow<21           # the newest versions need NumPy 2, which LangChain 0.1 does not support
 langchain-community
 rank_bm25
 
