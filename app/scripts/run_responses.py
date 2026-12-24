@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 
 import pandas as pd
-import requests
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from ragas.evaluation import EvaluationDataset, LangchainLLMWrapper, SingleTurnSample, evaluate
@@ -22,12 +21,14 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from app.config.rag_config import RAGConfig
+from app.services.rag_service import RAGService
 
 # Load .env relative to repo root so scripts work from any CWD
 ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 load_dotenv(ENV_PATH)
 
-DEFAULT_API_URL = "http://localhost:8002/chat"
+# The test questions span engineering, finance and marketing; c-level can read all of them.
+EVAL_ROLE = "c-level"
 
 
 def coerce_list(value):
@@ -73,11 +74,12 @@ def build_ragas_dataset(samples):
     return EvaluationDataset(samples=samples)
 
 
-def run_responses(config: RAGConfig, api_url: str, dataset_path: Path, output_path: Path):
+def run_responses(config: RAGConfig, dataset_path: Path, output_path: Path):
     if not dataset_path.exists():
         print(f"Error: {dataset_path} not found.")
         return
 
+    service = RAGService(config)
     df = pd.read_csv(dataset_path)
     results = []
     ragas_samples = []
@@ -90,32 +92,18 @@ def run_responses(config: RAGConfig, api_url: str, dataset_path: Path, output_pa
         if not question:
             continue
 
-        db_chunk_size = getattr(config, "max_chunk_size", None) or config.chunk_size
-        payload = {
-            "message": question,
-            "top_k": config.top_k,
-            "temperature": config.temperature,
-            "db_path": f"./vector_db/db_{config.embedding_model.split('/')[-1]}_cs{db_chunk_size}",
-            "hybrid_weight": config.hybrid_weight,
-            "max_output_tokens": config.max_output_tokens,
-            "max_context_chars": config.max_context_chars,
-            "max_doc_chars": config.max_doc_chars,
-            "response_style": config.response_style,
-        }
-
         try:
             start_t = time.time()
-            response = requests.post(api_url, params=payload)
-            response.raise_for_status()
-            data = response.json()
+            data = service.get_response(question, EVAL_ROLE)
             latency_ms = (time.time() - start_t) * 1000
         except Exception as exc:
             print(f"Error on row {i}: {exc}")
             continue
 
         bot_answer = data.get("answer", "")
-        retrieved_sources = normalize_sources(data.get("sources", []))
-        retrieved_contexts = data.get("retrieved_contexts", [])
+        docs = data.get("context", [])
+        retrieved_sources = normalize_sources(doc.metadata.get("source") for doc in docs)
+        retrieved_contexts = [doc.page_content for doc in docs]
         timings = data.get("timings", {}) or {}
 
         reference_sources = normalize_sources(coerce_list(row.get("reference_sources", [])))
@@ -154,10 +142,7 @@ def run_responses(config: RAGConfig, api_url: str, dataset_path: Path, output_pa
         ))
 
     if not results:
-        raise RuntimeError(
-            "No results were generated. Check that the API server is running and "
-            "accessible, and that requests are succeeding."
-        )
+        raise RuntimeError("No results were generated. Check the errors printed above.")
 
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
@@ -231,44 +216,29 @@ def run_responses(config: RAGConfig, api_url: str, dataset_path: Path, output_pa
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset-type", choices=["single", "multi", "both"], default="both")
-    parser.add_argument("--api-url", default=DEFAULT_API_URL)
     parser.add_argument("--llm-model", default=RAGConfig.llm_model)
-    parser.add_argument("--embedding-model", default=RAGConfig.embedding_model)
     parser.add_argument("--temperature", type=float, default=RAGConfig.temperature)
-    parser.add_argument("--chunk-size", type=int, default=RAGConfig.chunk_size)
-    parser.add_argument("--chunk-overlap", type=int, default=RAGConfig.chunk_overlap)
-    parser.add_argument("--min-chunk-size", type=int, default=RAGConfig.min_chunk_size)
-    parser.add_argument("--max-chunk-size", type=int, default=RAGConfig.max_chunk_size)
     parser.add_argument("--top-k", type=int, default=RAGConfig.top_k)
     parser.add_argument("--hybrid-weight", type=float, default=RAGConfig.hybrid_weight)
     parser.add_argument("--max-output-tokens", type=int, default=RAGConfig.max_output_tokens)
-    parser.add_argument("--max-context-chars", type=int, default=RAGConfig.max_context_chars)
-    parser.add_argument("--max-doc-chars", type=int, default=RAGConfig.max_doc_chars)
     parser.add_argument("--response-style", default=RAGConfig.response_style)
     args = parser.parse_args()
 
     cfg = RAGConfig(
         llm_model=args.llm_model,
-        embedding_model=args.embedding_model,
         temperature=args.temperature,
-        chunk_size=args.chunk_size,
-        chunk_overlap=args.chunk_overlap,
-        min_chunk_size=args.min_chunk_size,
-        max_chunk_size=args.max_chunk_size,
         top_k=args.top_k,
         hybrid_weight=args.hybrid_weight,
         max_output_tokens=args.max_output_tokens,
-        max_context_chars=args.max_context_chars,
-        max_doc_chars=args.max_doc_chars,
         response_style=args.response_style,
     )
 
     if args.dataset_type in {"single", "both"}:
         dataset_path = REPO_ROOT / "evals" / "singlehop_dataset.csv"
         output_path = REPO_ROOT / "results" / f"{dataset_path.stem}_responses.csv"
-        run_responses(cfg, args.api_url, dataset_path, output_path)
+        run_responses(cfg, dataset_path, output_path)
 
     if args.dataset_type in {"multi", "both"}:
         dataset_path = REPO_ROOT / "evals" / "multihop_dataset.csv"
         output_path = REPO_ROOT / "results" / f"{dataset_path.stem}_responses.csv"
-        run_responses(cfg, args.api_url, dataset_path, output_path)
+        run_responses(cfg, dataset_path, output_path)
