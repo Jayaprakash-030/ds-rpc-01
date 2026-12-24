@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pandas as pd
@@ -29,6 +30,7 @@ load_dotenv(ENV_PATH)
 
 # The test questions span engineering, finance and marketing; c-level can read all of them.
 EVAL_ROLE = "c-level"
+METRICS = ["context_precision", "context_recall", "faithfulness", "answer_relevancy"]
 
 
 def coerce_list(value):
@@ -70,11 +72,34 @@ def compute_precision_recall(retrieved, reference):
     return precision, recall, sorted(retrieved_set & reference_set)
 
 
-def build_ragas_dataset(samples):
-    return EvaluationDataset(samples=samples)
+def make_judge(config: RAGConfig):
+    """The AI that gives the scores, as keyword arguments for ragas.evaluate."""
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY is not set; required for RAGAS context metrics.")
+
+    llm = ChatOpenAI(model=config.eval_judge_model, openai_api_key=api_key, temperature=0.0)
+    embeddings = OpenAIEmbeddings(model=config.embedding_model, openai_api_key=api_key)
+    return {"llm": LangchainLLMWrapper(llm), "embeddings": embeddings}
 
 
-def run_responses(config: RAGConfig, dataset_path: Path, output_path: Path, limit=None):
+def spread_sample(df, count):
+    """Rows spread evenly over the set, so every document type gets some questions."""
+    if count >= len(df):
+        return df
+    step = (len(df) - 1) / max(count - 1, 1)
+    return df.iloc[[int(i * step) for i in range(count)]]
+
+
+def print_scores(df_out):
+    for metric in METRICS:
+        scores = df_out[metric].dropna()
+        failed = len(df_out) - len(scores)
+        average = f"{scores.mean():.2f}" if len(scores) else "no score"
+        print(f"  {metric}: {average}" + (f" ({failed} failed)" if failed else ""))
+
+
+def run_responses(config: RAGConfig, dataset_path: Path, output_path: Path, limit=None, sample=None, workers=1):
     if not dataset_path.exists():
         print(f"Error: {dataset_path} not found.")
         return
@@ -86,23 +111,29 @@ def run_responses(config: RAGConfig, dataset_path: Path, output_path: Path, limi
     df = pd.read_csv(dataset_path)
     if limit is not None:
         df = df.head(limit)
+    if sample is not None:
+        df = spread_sample(df, sample)
     results = []
     ragas_samples = []
 
     print(f"Running responses for {len(df)} questions...")
 
-    for i, row in df.iterrows():
+    def get_answer(row):
+        start_t = time.time()
+        try:
+            data = service.get_response(row.get("question") or row.get("user_input"), EVAL_ROLE)
+        except Exception as exc:
+            return exc, 0
+        return data, (time.time() - start_t) * 1000
+
+    with ThreadPoolExecutor(workers) as pool:
+        answers = list(pool.map(get_answer, [row for _, row in df.iterrows()]))
+
+    for (i, row), (data, latency_ms) in zip(df.iterrows(), answers):
         question = row.get("question") or row.get("user_input")
         ground_truth = row.get("ground_truth") or row.get("reference")
-        if not question:
-            continue
-
-        try:
-            start_t = time.time()
-            data = service.get_response(question, EVAL_ROLE)
-            latency_ms = (time.time() - start_t) * 1000
-        except Exception as exc:
-            print(f"Error on row {i}: {exc}")
+        if isinstance(data, Exception):
+            print(f"Error on row {i}: {data}")
             continue
 
         bot_answer = data.get("answer", "")
@@ -149,55 +180,35 @@ def run_responses(config: RAGConfig, dataset_path: Path, output_path: Path, limi
     if not results:
         raise RuntimeError("No results were generated. Check the errors printed above.")
 
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise RuntimeError("OPENAI_API_KEY is not set; required for RAGAS context metrics.")
-
-    ragas_llm = ChatOpenAI(
-        model=config.eval_judge_model,
-        openai_api_key=api_key,
-        temperature=0.0,
-    )
-    ragas_embeddings = OpenAIEmbeddings(
-        model=config.embedding_model,
-        openai_api_key=api_key,
-    )
-    ragas_dataset = build_ragas_dataset(ragas_samples)
     ragas_result = evaluate(
-        ragas_dataset,
+        EvaluationDataset(samples=ragas_samples),
         metrics=[
             ContextPrecision(),
             ContextRecall(),
             Faithfulness(),
             AnswerRelevancy(),
         ],
-        llm=LangchainLLMWrapper(ragas_llm),
-        embeddings=ragas_embeddings,
         show_progress=True,
+        **make_judge(config),
     )
     ragas_df = ragas_result.to_pandas()
-    for idx, row in ragas_df.iterrows():
-        if idx >= len(results):
-            break
-        ctx_precision = row.get("context_precision")
-        ctx_recall = row.get("context_recall")
-        faithfulness_val = row.get("faithfulness")
-        answer_relevancy_val = row.get("answer_relevancy")
-        if pd.isna(ctx_precision):
-            ctx_precision = 0.0
-        if pd.isna(ctx_recall):
-            ctx_recall = 0.0
-        if pd.isna(faithfulness_val):
-            faithfulness_val = 0.0
-        if pd.isna(answer_relevancy_val):
-            answer_relevancy_val = 0.0
-        results[idx]["context_precision"] = round(float(ctx_precision), 4)
-        results[idx]["context_recall"] = round(float(ctx_recall), 4)
-        results[idx]["faithfulness"] = round(float(faithfulness_val), 4)
-        results[idx]["answer_relevancy"] = round(float(answer_relevancy_val), 4)
+    for result, (_, scores) in zip(results, ragas_df.iterrows()):
+        failed = []
+        for metric in METRICS:
+            # A metric that couldn't be scored stays empty, so it doesn't look like a bad score
+            if pd.isna(scores.get(metric)):
+                result[metric] = None
+                failed.append(metric)
+            else:
+                result[metric] = round(float(scores[metric]), 4)
+        result["failed_metrics"] = "; ".join(failed)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(results).to_csv(output_path, index=False)
+    df_out = pd.DataFrame(results)
+    df_out[METRICS] = df_out[METRICS].astype(float)
+    df_out.to_csv(output_path, index=False)
+    print(f"\nAnswered {len(df_out)} of {len(df)} questions. Average scores, 0 to 1:")
+    print_scores(df_out)
     print(f"Results saved to: {output_path}")
 
     config_path = output_path.with_suffix(".config.json")
@@ -206,7 +217,6 @@ def run_responses(config: RAGConfig, dataset_path: Path, output_path: Path, limi
 
     # Run-level latency percentiles for quick comparison
     if results:
-        df_out = pd.DataFrame(results)
         latency = pd.to_numeric(df_out.get("latency_ms"), errors="coerce").dropna()
         if not latency.empty:
             p50 = float(latency.quantile(0.50))
@@ -222,6 +232,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset-type", choices=["single", "multi", "both"], default="both")
     parser.add_argument("--limit", type=int, help="Only run the first N questions of each dataset")
+    parser.add_argument("--sample", type=int, help="Run N questions spread over each dataset")
+    parser.add_argument("--workers", type=int, default=1, help="Answer N questions at a time (makes the latency numbers less exact)")
     parser.add_argument("--llm-model", default=RAGConfig.llm_model)
     parser.add_argument("--temperature", type=float, default=RAGConfig.temperature)
     parser.add_argument("--top-k", type=int, default=RAGConfig.top_k)
@@ -240,14 +252,18 @@ if __name__ == "__main__":
     )
 
     # Limited runs get their own files, so they never overwrite a full run
-    suffix = "responses" if args.limit is None else f"responses_first{args.limit}"
+    suffix = "responses"
+    if args.limit is not None:
+        suffix += f"_first{args.limit}"
+    if args.sample is not None:
+        suffix += f"_sample{args.sample}"
 
     if args.dataset_type in {"single", "both"}:
         dataset_path = REPO_ROOT / "evals" / "singlehop_dataset.csv"
         output_path = REPO_ROOT / "results" / f"{dataset_path.stem}_{suffix}.csv"
-        run_responses(cfg, dataset_path, output_path, args.limit)
+        run_responses(cfg, dataset_path, output_path, args.limit, args.sample, args.workers)
 
     if args.dataset_type in {"multi", "both"}:
         dataset_path = REPO_ROOT / "evals" / "multihop_dataset.csv"
         output_path = REPO_ROOT / "results" / f"{dataset_path.stem}_{suffix}.csv"
-        run_responses(cfg, dataset_path, output_path, args.limit)
+        run_responses(cfg, dataset_path, output_path, args.limit, args.sample, args.workers)
