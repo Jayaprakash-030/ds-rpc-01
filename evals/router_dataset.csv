@@ -1,0 +1,39 @@
+question,expected_route,kind
+When did Aadhya Patel join the company and what is her current performance rating?,hr_sql,plain
+What is Isha Chowdhury's current role and how many leaves does she have remaining?,hr_sql,plain
+What is Sakshi Malhotra's current leave balance and performance rating?,hr_sql,plain
+What is Krishna Malhotra's performance rating and their last review date?,hr_sql,plain
+"What are Aadhya Saxena's professional details including her role, department, and current location?",hr_sql,plain
+What is Shaurya Joshi's current leave status and their recent performance review information?,hr_sql,plain
+What is Sara Sharma's current leave balance and how many leaves has she taken?,hr_sql,plain
+Could you provide Prisha Mehta's current salary and her available leave balance?,hr_sql,plain
+Can you provide a summary of Aadhya Chowdhury's key employment and performance details?,hr_sql,plain
+What is Sai Gupta's current performance rating and when was their last review conducted?,hr_sql,plain
+I need to find information about taking time off from work. Which section of the employee handbook should I refer to?,rag,plain
+Could you list all our core values and describe what 'Respect' means in our company?,rag,plain
+What initiatives were undertaken in Q4 to increase enterprise client sign-ups and what was the measurable outcome?,rag,plain
+What were the primary strategic focus areas for the company during Q3 2024?,rag,plain
+What was FinSolve Technologies's cash flow from operations and what factors contributed to its performance?,rag,plain
+What does Cloudflar provide for FinSolve's infrastructure?,rag,typo
+How does FinSolve utilize Istio service mesh?,rag,plain
+What is the company's plan regarding Ethereum?,rag,plain
+What was FinSolve's Q4 gross margin?,rag,plain
+How did Asia contribute to FinSolve's revenue growth?,rag,plain
+"Hi, how are you?",chitchat,plain
+"Thanks, that helps",chitchat,plain
+What's the capital of France?,chitchat,plain
+How many sick days do I get?,rag,look-alike
+How is overtime paid?,rag,look-alike
+How much did we spend on employee benefits in Q1 2024?,rag,look-alike
+How many people work in Sales?,hr_sql,look-alike
+What's the average salary in Sales?,hr_sql,look-alike
+And what about her manager?,hr_sql,follow-up
+What about Q3?,rag,follow-up
+Can Aadhya Patel carry over her sick leave?,rag,look-alike
+How many new customers did we get in Q1 2024?,rag,look-alike
+Who should I contact for API support?,rag,look-alike
+How often are performance reviews done?,rag,look-alike
+Who has a performance rating of 5?,hr_sql,look-alike
+"Thanks! Also, who is Isha Chowdhury's manager?",hr_sql,look-alike
+hw many leavs does isha chowdhury hav left,hr_sql,typo
+Tell me a joke about HR managers,chitchat,look-alike
