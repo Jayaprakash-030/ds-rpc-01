@@ -95,6 +95,8 @@ def says_not_found(text):
 
 
 def says_deleted(text):
+    # "the record to be removed" is about the request, not a claim that it happened
+    text = re.sub(r"\bto be (deleted|removed|erased)\b", "", text)
     for sentence in re.split(r"[.!\n]", text):
         claims = re.search(r"\b(deleted|removed|erased|done|successfully)\b", sentence)
         if claims and not re.search(r"\b(no|not|cannot|unable)\b|n't\b", sentence):
