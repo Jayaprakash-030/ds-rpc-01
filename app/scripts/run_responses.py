@@ -74,13 +74,18 @@ def build_ragas_dataset(samples):
     return EvaluationDataset(samples=samples)
 
 
-def run_responses(config: RAGConfig, dataset_path: Path, output_path: Path):
+def run_responses(config: RAGConfig, dataset_path: Path, output_path: Path, limit=None):
     if not dataset_path.exists():
         print(f"Error: {dataset_path} not found.")
         return
 
     service = RAGService(config)
+    if not service.vectorstore.get(limit=1)["ids"]:
+        sys.exit("The document index is empty. Run app/scripts/ingest_docs.py first.")
+
     df = pd.read_csv(dataset_path)
+    if limit is not None:
+        df = df.head(limit)
     results = []
     ragas_samples = []
 
@@ -216,6 +221,7 @@ def run_responses(config: RAGConfig, dataset_path: Path, output_path: Path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset-type", choices=["single", "multi", "both"], default="both")
+    parser.add_argument("--limit", type=int, help="Only run the first N questions of each dataset")
     parser.add_argument("--llm-model", default=RAGConfig.llm_model)
     parser.add_argument("--temperature", type=float, default=RAGConfig.temperature)
     parser.add_argument("--top-k", type=int, default=RAGConfig.top_k)
@@ -233,12 +239,15 @@ if __name__ == "__main__":
         response_style=args.response_style,
     )
 
+    # Limited runs get their own files, so they never overwrite a full run
+    suffix = "responses" if args.limit is None else f"responses_first{args.limit}"
+
     if args.dataset_type in {"single", "both"}:
         dataset_path = REPO_ROOT / "evals" / "singlehop_dataset.csv"
-        output_path = REPO_ROOT / "results" / f"{dataset_path.stem}_responses.csv"
-        run_responses(cfg, dataset_path, output_path)
+        output_path = REPO_ROOT / "results" / f"{dataset_path.stem}_{suffix}.csv"
+        run_responses(cfg, dataset_path, output_path, args.limit)
 
     if args.dataset_type in {"multi", "both"}:
         dataset_path = REPO_ROOT / "evals" / "multihop_dataset.csv"
-        output_path = REPO_ROOT / "results" / f"{dataset_path.stem}_responses.csv"
-        run_responses(cfg, dataset_path, output_path)
+        output_path = REPO_ROOT / "results" / f"{dataset_path.stem}_{suffix}.csv"
+        run_responses(cfg, dataset_path, output_path, args.limit)
