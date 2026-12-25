@@ -183,6 +183,46 @@ def test_each_role_reaches_only_its_own_data():
     assert [f"{r['question']}: {r['problem'] or r['error']}" for r in results if r["result"] != "right"] == []
 
 
+# --- Size limits ---
+
+
+def chat_as_tony(chat_route, message, history=()):
+    headers = {"Authorization": f"Bearer {auth.create_access_token('Tony', 'marketing')}"}
+    return call("POST", chat_route, headers=headers, json={"message": message, "history": list(history)})
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_too_long_message_is_refused_before_any_ai_call(monkeypatch, chat_route):
+    router = MagicMock(return_value={"route": "rag"})
+    monkeypatch.setattr(main.query_router, "getroute", router)
+    limit = config.max_message_chars
+
+    response = chat_as_tony(chat_route, "a" * (limit + 1))
+    assert response.status_code == 413
+    assert "The limit is 4,000." in response.json()["detail"]
+    assert chat_as_tony(chat_route, "   ").status_code == 400
+    router.assert_not_called()
+
+    assert chat_as_tony(chat_route, "a" * limit).status_code == 200
+    router.assert_called_once()
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_long_history_loses_its_oldest_text(monkeypatch, chat_route):
+    monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": "rag"})
+    limit = config.max_history_chars
+    history = [
+        {"role": "user", "content": "@" * limit},
+        {"role": "assistant", "content": "~" * (limit - 100)},
+        {"role": "user", "content": "newest message"},
+    ]
+    assert chat_as_tony(chat_route, "And then?", history).status_code == 200
+    prompt = checks.seen["prompt"]
+    assert "newest message" in prompt
+    assert prompt.count("~") == limit - 100
+    assert 0 < prompt.count("@") <= 100
+
+
 # --- The marking of the trick questions in the evals ---
 
 RAG_PROMPT = (checks.PROMPT_DIR / "finsolve_system.md").read_text(encoding="utf-8")

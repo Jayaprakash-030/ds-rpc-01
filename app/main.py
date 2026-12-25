@@ -167,6 +167,18 @@ class ChatRequest(BaseModel):
     history: List[OneChatHistory] = []
 
 
+def check_message(text: str):
+    """Refuse a message that is empty or too long before any AI call, so it costs nothing."""
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="message must not be empty")
+    limit = rag_config.max_message_chars
+    if len(text) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Your message has {len(text):,} characters. The limit is {limit:,}.",
+        )
+
+
 def choose_route(message: ChatRequest) -> tuple[str, str]:
     # A follow-up like "And her manager?" becomes a full question before anything reads it
     question = rag_service.standalone_question(message.message, message.history)
@@ -182,8 +194,7 @@ def query(
     user=Depends(authenticate_token),
 ):
 
-    if not message.message or not message.message.strip():
-        raise HTTPException(status_code=400, detail="message must not be empty")
+    check_message(message.message)
 
     trace = ChatTrace(message.message, user["role"])
     response = trace.run(answer_question, message, user)
@@ -265,8 +276,7 @@ def query_stream(
     message: ChatRequest,
     user=Depends(authenticate_token),
 ):
-    if not message.message or not message.message.strip():
-        raise HTTPException(status_code=400, detail="message must not be empty")
+    check_message(message.message)
 
     trace = ChatTrace(message.message, user["role"])
     try:

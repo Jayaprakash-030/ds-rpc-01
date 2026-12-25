@@ -14,7 +14,8 @@ class RAGConfig:
 
     #memory settings
     max_history_turns: int = 6
-    # max_history_chars: int = 6000
+    max_history_chars: int = 20_000  # older messages are cut off after this
+    max_message_chars: int = 4_000  # a longer message is refused
     enable_query_rewrite: bool = True
 
     chunk_size: int = 1100
