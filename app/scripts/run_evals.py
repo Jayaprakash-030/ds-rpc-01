@@ -80,6 +80,14 @@ def get_parts(full):
             "show": ["question", "missing", "answer", "error"],
         },
         {
+            "name": "Follow-ups",
+            "script": "followup_eval.py",
+            "output": "followup_results.csv",
+            "calls": count_rows("followup") * 4,
+            "meaning": "Do questions like \"And who is her manager?\" work after earlier messages, on the real chat route?",
+            "show": ["question", "full_question", "problem", "answer", "error"],
+        },
+        {
             "name": "Access",
             "script": "access_eval.py",
             "output": "access_results.csv",

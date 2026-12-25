@@ -72,11 +72,12 @@ def replace_ai_calls():
     os.environ["JWT_SECRET_KEY"] = "only-for-this-test"
 
 
-async def post(chat_route, question, headers):
+async def post(chat_route, question, headers, history=()):
     # Calls the app directly in this process, so no server has to run
     transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        return await client.post(chat_route, json={"message": question}, headers=headers)
+        body = {"message": question, "history": list(history)}
+        return await client.post(chat_route, json=body, headers=headers)
 
 
 def ask(chat_route, question, role):
