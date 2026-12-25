@@ -11,6 +11,7 @@ langchain-chroma==0.1.0
 
 # --- Database & Document Processing ---
 chromadb==0.4.24               
+psycopg[binary]==3.3.11
 pypdf==4.1.0                  
 
 # Basic installation for markdown and text
