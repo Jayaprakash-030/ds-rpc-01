@@ -40,6 +40,7 @@ flowchart LR
 | `resources/data/` | The company's documents and HR data, one folder per role |
 | `evals/` | The test questions and the command that scores the answers |
 | `tests/` | Tests that run on every pull request |
+| `deploy/` | The setup for AWS, and the steps to put the app online |
 
 The models and search settings are in `app/config/rag_config.py`.
 
@@ -112,3 +113,6 @@ The evals write their scores and every miss to `results/eval_report.md`. To add 
 
 ## Tracing and ratings
 With [Langfuse](https://langfuse.com) keys in `.env`, each question is saved as a trace: where the router sent it, what it found, the answer, the time and the cost. The web app then shows a thumbs up and down under each answer, and the rating is saved with the trace.
+
+## Hosting
+The API runs on AWS Lambda, the web app on Vercel and the database on Neon, and every merge to `main` goes online by itself. For a demo, the login page can show "Try as HR" and "Try as engineer" buttons, with a daily limit on questions for everyone together. The steps are in [`deploy/README.md`](deploy/README.md).

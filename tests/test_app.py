@@ -12,6 +12,7 @@ import os
 import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import httpx
@@ -411,7 +412,7 @@ def test_question_over_the_daily_limit_never_reaches_the_ai(no_questions_yet, mo
     ("hr_sql", "hr_sql_service._run_sql_with_retry"),
     ("chitchat", "chitchat_service._chain"),
 ])
-def test_failed_question_is_logged(monkeypatch, caplog, chat_route, route, broken):
+def test_failed_question_is_logged_in_the_words_the_alarm_looks_for(monkeypatch, caplog, chat_route, route, broken):
     service, method = broken.split(".")
     monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": route})
     monkeypatch.setattr(getattr(main, service), method, MagicMock(side_effect=RuntimeError("OpenAI is down")))
@@ -419,3 +420,4 @@ def test_failed_question_is_logged(monkeypatch, caplog, chat_route, route, broke
     headers = {"Authorization": f"Bearer {auth.create_access_token('Tony', 'hr')}"}
     call("POST", chat_route, headers=headers, json={"message": "What is the leave policy?"})
     assert [record.message for record in caplog.records] == ["Question failed"]
+    assert '?"Question failed"' in (Path(__file__).parents[1] / "deploy" / "aws.yml").read_text(encoding="utf-8")

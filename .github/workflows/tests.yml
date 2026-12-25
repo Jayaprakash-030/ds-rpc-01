@@ -1,9 +1,10 @@
-name: Tests
+name: Tests and deploy
 
 on:
   pull_request:
   push:
     branches: [main]  # also saves the downloaded packages, so the next pull request starts faster
+  workflow_dispatch:  # the "Run workflow" button, for a deploy without a merge
 
 permissions:
   contents: read
@@ -39,3 +40,47 @@ jobs:
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-evals.txt
       - run: pytest tests
+
+  # Builds the backend image on every run. On main it also puts it online, once AWS is set up (deploy/README.md).
+  backend:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write  # to sign in to AWS without a stored key
+    concurrency: backend-${{ github.ref }}  # one deploy at a time
+    env:
+      AWS_REGION: us-east-1
+      STACK: finsolve-chat
+      DEPLOY_ROLE: ${{ secrets.AWS_DEPLOY_ROLE }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build --provenance=false -f Dockerfile_api -t backend .
+      - name: Check that the app loads with only the packages in the image
+        run: docker run --rm -e OPENAI_API_KEY=not-a-real-key backend python -c "import app.main"
+      - name: Sign in to AWS
+        if: env.DEPLOY_ROLE && github.ref == 'refs/heads/main'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Deploy
+        if: env.DEPLOY_ROLE && github.ref == 'refs/heads/main'
+        run: |
+          output() {
+            aws cloudformation describe-stacks --stack-name "$STACK" --output text \
+              --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue"
+          }
+          repository=$(output Repository)
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${repository%%/*}"
+          docker tag backend "$repository:$GITHUB_SHA"
+          docker push --quiet "$repository:$GITHUB_SHA"
+          # The settings that were typed in at AWS stay as they are
+          aws cloudformation deploy --stack-name "$STACK" --template-file deploy/aws.yml \
+            --parameter-overrides "ImageTag=$GITHUB_SHA" --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset
+          curl --silent --show-error --fail-with-body --max-time 60 --retry 3 --retry-all-errors "$(output ApiUrl)ready"

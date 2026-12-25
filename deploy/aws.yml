@@ -1,0 +1,315 @@
+# Everything the backend needs on AWS. deploy/README.md has the steps.
+# You create it once, by hand, and fill in the settings below. AWS keeps them, so none of them are in this repo.
+# After that, GitHub updates it with every merge to main.
+Description: FinSolve chatbot backend
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Where AWS writes when the chatbot stops working or starts to cost money
+    AllowedPattern: '[^@\s]+@[^@\s]+'
+  OpenAIKey:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+  NeonHost:
+    Type: String
+    Description: From Neon's connection details, like ep-cool-name-a1b2c3.us-east-1.aws.neon.tech (without -pooler)
+    AllowedPattern: '[a-z0-9.-]+'
+  NeonDatabase:
+    Type: String
+    Default: neondb
+  ChatAppPassword:
+    Type: String
+    Description: The CHAT_APP_PASSWORD the data was loaded with
+    NoEcho: true
+    MinLength: 1
+  HrReaderPassword:
+    Type: String
+    Description: The HR_READER_PASSWORD the data was loaded with
+    NoEcho: true
+    MinLength: 1
+  JwtSecretKey:
+    Type: String
+    Description: Signs the login tokens. Make a new one with "openssl rand -hex 32"
+    NoEcho: true
+    MinLength: 32
+  AuthUsersJson:
+    Type: String
+    Description: Optional. Logins with a password, like AUTH_USERS_JSON in .env but without the single quotes around it
+    NoEcho: true
+    Default: ''
+  WebAddress:
+    Type: String
+    Description: The address of the web app on Vercel, like https://my-chat.vercel.app. Change it once you know it
+    Default: https://example.com
+    AllowedPattern: https://[^\s/]+/?
+  DailyQuestionLimit:
+    Type: Number
+    Description: How many questions all visitors together may ask per day. 0 pauses the chat
+    Default: 100
+    MinValue: 0
+  LangfusePublicKey:
+    Type: String
+    Description: Optional. Saves each question as a trace and shows the rating buttons
+    Default: ''
+  LangfuseSecretKey:
+    Type: String
+    Description: Optional
+    NoEcho: true
+    Default: ''
+  LangfuseBaseUrl:
+    Type: String
+    Default: https://us.cloud.langfuse.com
+  GitHubRepo:
+    Type: String
+    Description: The repo that may deploy, and only from its main branch
+    Default: Jayaprakash-030/ds-rpc-01
+  ImageTag:
+    Type: String
+    Description: Leave this empty. GitHub fills it in with every deploy
+    Default: ''
+
+Conditions:
+  HasImage: !Not [!Equals [!Ref ImageTag, '']]
+
+Resources:
+  # --- The app: starts when a question comes in, and costs nothing while it waits ---
+
+  Function:
+    Type: AWS::Lambda::Function
+    Condition: HasImage  # there is nothing to run before GitHub's first deploy
+    Properties:
+      FunctionName: finsolve-chat
+      PackageType: Image
+      Code:
+        ImageUri: !Sub ${Repository.RepositoryUri}:${ImageTag}
+      Role: !GetAtt FunctionRole.Arn
+      MemorySize: 1769  # this much memory comes with one full processor
+      Timeout: 120
+      LoggingConfig:
+        LogGroup: !Ref Logs
+      Environment:
+        Variables:
+          AWS_LWA_INVOKE_MODE: response_stream  # answers arrive word by word
+          AWS_LWA_READINESS_CHECK_PATH: /health
+          AWS_LWA_ASYNC_INIT: 'true'  # a first start may take longer than the 10 seconds AWS allows
+          HOME: /tmp  # the only folder that can be written to
+          OPENAI_API_KEY: !Ref OpenAIKey
+          POSTGRES_HOST: !Ref NeonHost
+          POSTGRES_DB: !Ref NeonDatabase
+          POSTGRES_SSLMODE: verify-full
+          CHAT_APP_PASSWORD: !Ref ChatAppPassword
+          HR_READER_PASSWORD: !Ref HrReaderPassword
+          JWT_SECRET_KEY: !Ref JwtSecretKey
+          AUTH_USERS_JSON: !Ref AuthUsersJson
+          CORS_ORIGINS: !Ref WebAddress
+          DAILY_QUESTION_LIMIT: !Ref DailyQuestionLimit
+          DEMO_LOGIN: 'true'
+          LANGFUSE_PUBLIC_KEY: !Ref LangfusePublicKey
+          LANGFUSE_SECRET_KEY: !Ref LangfuseSecretKey
+          LANGFUSE_BASE_URL: !Ref LangfuseBaseUrl
+
+  FunctionUrl:
+    Type: AWS::Lambda::Url
+    Condition: HasImage
+    Properties:
+      TargetFunctionArn: !Ref Function
+      AuthType: NONE  # the app checks the login itself
+      InvokeMode: RESPONSE_STREAM
+
+  # A public address needs both of these
+  AllowUrl:
+    Type: AWS::Lambda::Permission
+    Condition: HasImage
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+  AllowCallsFromUrl:
+    Type: AWS::Lambda::Permission
+    Condition: HasImage
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: write-logs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: finsolve-chat
+      EmptyOnDelete: true
+      # Every deploy adds an image of about 120 MB. Only the newest 5 stay, which costs a few cents a month
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules": [{"rulePriority": 1, "selection": {"tagStatus": "any", "countType": "imageCountMoreThan",
+          "countNumber": 5}, "action": {"type": "expire"}}]}
+      RepositoryPolicyText:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+
+  # --- Emails when something is wrong ---
+
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/finsolve-chat
+      RetentionInDays: 14
+
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  # An answer that breaks off halfway still counts as a success for AWS, so this one reads the app's log
+  FailedQuestions:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterPattern: '?"Question failed" ?"Exception in ASGI application"'
+      MetricTransformations:
+        - MetricNamespace: finsolve-chat
+          MetricName: FailedQuestions
+          MetricValue: '1'
+  QuestionFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The chatbot couldn't answer a question. The reason is in the CloudWatch log group /aws/lambda/finsolve-chat
+      Namespace: finsolve-chat
+      MetricName: FailedQuestions
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+
+  # And this one sees what the app can't log: it crashed, didn't start or ran out of time
+  CrashAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The chatbot crashed, didn't start or ran out of time. The CloudWatch log group /aws/lambda/finsolve-chat says more
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: finsolve-chat
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+
+  CostAlert:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: 1, Unit: USD}
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100  # percent
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlertEmail
+
+  # --- GitHub may deploy, without a stored key ---
+
+  GitHub:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Ref GitHub}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepo}:ref:refs/heads/main
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:GetRepositoryPolicy
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:SetRepositoryPolicy
+                  - ecr:UploadLayerPart
+                Resource: !GetAtt Repository.Arn
+              - Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:DescribeEvents
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStacks
+                  - cloudformation:ExecuteChangeSet
+                Resource: !Ref AWS::StackId
+              - Effect: Allow
+                Action: lambda:*  # only on this one function
+                Resource: !Sub arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:finsolve-chat
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt FunctionRole.Arn
+                Condition:
+                  StringEquals: {iam:PassedToService: lambda.amazonaws.com}
+
+Outputs:
+  DeployRole:
+    Description: Goes into GitHub as the secret AWS_DEPLOY_ROLE
+    Value: !GetAtt DeployRole.Arn
+  Repository:
+    Value: !GetAtt Repository.RepositoryUri
+  ApiUrl:
+    Condition: HasImage
+    Description: Goes into Vercel as NEXT_PUBLIC_API_URL
+    Value: !GetAtt FunctionUrl.FunctionUrl
