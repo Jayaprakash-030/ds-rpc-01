@@ -141,6 +141,35 @@ def test_bad_token_is_refused(kind, path):
     assert call(method, path, headers=headers, json={"message": "Hello"}).status_code == 401
 
 
+# --- Trying it without a password ---
+
+
+@pytest.fixture
+def demo_on(monkeypatch):
+    monkeypatch.setattr(main, "DEMO_LOGIN", True)
+
+
+def try_as(role):
+    return call("POST", "/demo/login", json={"role": role})
+
+
+def test_demo_is_off_unless_turned_on():
+    assert call("GET", "/demo").json() == {"roles": []}
+    assert try_as("hr").status_code == 403
+
+
+@pytest.mark.parametrize("role", ["hr", "engineering"])
+def test_demo_login_gives_that_role(demo_on, role):
+    assert role in call("GET", "/demo").json()["roles"]
+    token = try_as(role).json()["access_token"]
+    assert call("GET", "/test", headers={"Authorization": f"Bearer {token}"}).json()["role"] == role
+
+
+@pytest.mark.parametrize("role", ["c-level", "C-Level", "finance", "HR", ""])
+def test_demo_login_refuses_other_roles(demo_on, role):
+    assert try_as(role).status_code == 403
+
+
 # --- SQL written by the AI ---
 
 
@@ -290,6 +319,13 @@ def test_only_the_person_who_asked_can_rate(langfuse):
     # And a feedback token is no login
     assert call("GET", "/test", headers={"Authorization": f"Bearer {token}"}).status_code == 401
     langfuse.create_score.assert_not_called()
+
+
+def test_demo_visitors_cannot_rate_each_other(langfuse, demo_on):
+    first, second = [{"Authorization": f"Bearer {try_as('hr').json()['access_token']}"} for _ in range(2)]
+    answer = call("POST", "/chat", headers=first, json={"message": "What is the leave policy?"}).json()
+    assert rate(second, answer["feedback_token"], helpful=False) == 403
+    assert rate(first, answer["feedback_token"], helpful=True) == 200
 
 
 @pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])

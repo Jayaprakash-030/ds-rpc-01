@@ -10,6 +10,11 @@ export interface LoginResponse {
   token_type: string;
 }
 
+/** The roles that can be tried without a password. Empty when the backend has this turned off. */
+export interface DemoResponse {
+  roles: string[];
+}
+
 export interface ProfileResponse {
   message: string;
   role: string;

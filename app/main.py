@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import secrets
 from contextlib import asynccontextmanager
 from typing import List
 from pathlib import Path
@@ -39,6 +40,10 @@ DEFAULT_CORS_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
 # How many questions all users together may ask in a day. Empty means no limit, and 0 pauses the chat.
 DAILY_QUESTION_LIMIT = int(os.getenv("DAILY_QUESTION_LIMIT") or -1)
 
+# "Try as HR" and "Try as engineer" on the login page, without a password
+DEMO_LOGIN = os.getenv("DEMO_LOGIN", "").lower() == "true"
+DEMO_ROLES = ("hr", "engineering")
+
 def rate_limit_key(request:Request):
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
@@ -64,7 +69,7 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Browser CORS for the Next.js app (web/). Comma-separated origins via CORS_ORIGINS.
 cors_origins = [
-    origin.strip()
+    origin.strip().rstrip("/")
     for origin in os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",")
     if origin.strip()
 ]
@@ -129,6 +134,30 @@ def login(request:Request, user=Depends(authenticate)):
         "access_token": access_token,
         "token_type": "bearer"
     }
+
+class DemoLoginRequest(BaseModel):
+    role: str
+
+
+@app.get("/demo")
+def demo():
+    """The roles that can be tried without a password. The web app shows a button for each."""
+    return {"roles": DEMO_ROLES if DEMO_LOGIN else []}
+
+
+@app.post("/demo/login")
+@limiter.limit("10/minute")
+def demo_login(request: Request, demo_user: DemoLoginRequest):
+    if not DEMO_LOGIN or demo_user.role not in DEMO_ROLES:
+        raise HTTPException(status_code=403, detail="This role can't be tried without a password.")
+    # Every visitor gets a name of their own, so nobody can rate someone else's answers
+    username = f"demo-{secrets.token_hex(8)}"
+    return {
+        "access_token": create_access_token(username, demo_user.role),
+        "token_type": "bearer",
+        "role": demo_user.role,
+    }
+
 
 @app.get("/health")
 def health():

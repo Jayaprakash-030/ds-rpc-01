@@ -1,6 +1,7 @@
 import type {
   ChatRequest,
   ChatResponse,
+  DemoResponse,
   FeedbackRequest,
   LoginResponse,
   ProfileResponse,
@@ -130,6 +131,31 @@ export async function login(
     );
   }
   return data;
+}
+
+/** Which roles can be tried without a password. */
+export async function fetchDemoRoles(): Promise<string[]> {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/demo`, {
+    method: "GET",
+  });
+  if (!response.ok) return [];
+  return (await parseJson<DemoResponse>(response)).roles;
+}
+
+export async function demoLogin(role: string): Promise<LoginResponse> {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/demo/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role }),
+  });
+  if (!response.ok) {
+    throw new ApiError(
+      "The demo couldn't start. Please try again in a minute.",
+      "http",
+      response.status,
+    );
+  }
+  return parseJson<LoginResponse>(response);
 }
 
 export async function fetchProfile(
