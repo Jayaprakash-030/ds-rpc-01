@@ -1,0 +1,114 @@
+# Runs evals/run_evals.py on GitHub: Actions tab, "Evals", "Run workflow".
+# It only starts by hand, because every run costs money at OpenAI.
+# It needs a repository secret named OPENAI_API_KEY.
+#
+# A run shows the scores only. To read the answers, run the same part on your own computer.
+name: Evals
+run-name: Evals, ${{ inputs.what }}, on ${{ inputs.branch }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to test
+        default: main
+        required: true
+      what:
+        description: "What to run (quick: about 280 AI calls, full: about 1,420)"
+        type: choice
+        default: quick
+        options: [quick, full, router, hr, follow-ups, access, judge, documents]
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BRANCH: ${{ inputs.branch }}
+      WHAT: ${{ inputs.what }}
+      POSTGRES_PASSWORD: only-for-the-evals  # this database is gone when the run ends
+      HR_READER_PASSWORD: only-for-the-evals
+    services:
+      postgres:  # branches from before the move to Postgres don't use it
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: finsolve
+          POSTGRES_PASSWORD: only-for-the-evals
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        shell: bash  # with this, a failure inside a pipe counts too
+    steps:
+      - name: Check that the OpenAI key is there
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error::Add your key first: Settings, Secrets and variables, Actions, New repository secret, named OPENAI_API_KEY"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/${{ inputs.branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install the packages
+        run: pip install $(printf -- '-r %s ' requirements*.txt)
+
+      - name: Load the documents
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          log="$RUNNER_TEMP/load.log"
+          if ! python app/scripts/ingest_docs.py > "$log" 2>&1; then
+            # The first step that uses the key, so name the usual problems with it
+            reason=$(grep -oE 'invalid_api_key|insufficient_quota|rate_limit_exceeded|model_not_found' "$log" | head -1) || true
+            echo "::error::Loading the documents failed. OpenAI's reason: ${reason:-none given, so run app/scripts/ingest_docs.py on your computer to see the error}"
+            exit 1
+          fi
+
+      - name: Run the evals
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          case "$WHAT" in
+            quick) options=() ;;
+            full) options=(--full) ;;
+            *) options=(--part "$WHAT") ;;
+          esac
+
+          # Only lines that look exactly like these get through: "HR answers: done after 45s" and
+          # "- **HR answers:** 30 of 31 right". Errors are cut off after "didn't finish".
+          progress='^  [A-Za-z -]+: (done after [0-9]+s$|didn.t finish)'
+          score='^- \*\*[A-Za-z, -]+:\*\* ([0-9]+ of [0-9]+ [a-z0-9 .,;()]+$|didn.t finish)'
+          finished=yes
+          python -u evals/run_evals.py "${options[@]}" 2> /dev/null \
+            | grep --line-buffered -oE "$progress|$score" \
+            | tee "$RUNNER_TEMP/output.txt" || finished=no
+
+          {
+            echo "### Eval scores"
+            echo "\`$BRANCH\` at \`$(git rev-parse --short HEAD)\`, $WHAT"
+            echo
+            grep '^- ' "$RUNNER_TEMP/output.txt" || echo "No scores."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # "0 of 0 right" means that every AI call failed, so that part has no score
+          if [ "$finished" = no ] || grep -qE "didn.t finish| 0 of 0 | 0 of [0-9]+ answered" "$RUNNER_TEMP/output.txt"; then
+            echo "::error::Part of the evals has no score. Run the same part on your computer to see the error."
+            exit 1
+          fi
