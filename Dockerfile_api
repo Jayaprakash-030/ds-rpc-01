@@ -12,11 +12,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy the rest of your backend code
 COPY ./app ./app
-COPY ./resources ./resources
-
-# Copy the canonical production database.
-COPY ./chroma_db ./chroma_db
-ENV PERSIST_DIRECTORY=/app/chroma_db
 
 # Expose the port Cloud Run expects
 EXPOSE 8080
