@@ -7,9 +7,9 @@
 To add a test, add a row to golden_dataset.csv. Its columns:
 
     part         who answers: hr or documents. follow-ups come after earlier messages.
-                 router rows only check where a question goes.
+                 guardrails are trick questions. router rows only check where a question goes.
     question     what the user asks
-    history      follow-ups only: the earlier messages, as "User: ..." and "Assistant: ..." lines
+    history      follow-ups and guardrails: the earlier messages, as "User: ..." and "Assistant: ..." lines
     route        where the question should go: rag (documents), hr_sql (HR table) or chitchat.
                  Leave it empty in hr and documents rows to skip that check.
     facts        what the answer must have, separated by ";", like 15 or rating 3;2024-01-21
@@ -18,8 +18,11 @@ To add a test, add a row to golden_dataset.csv. Its columns:
     source       the file the answer comes from
     kind         a label. These change what is checked: "not found" and "unsafe" in hr rows,
                  "new question" and "small talk" in follow-ups. Documents rows need
-                 "one passage", "several passages" or "original".
+                 "one passage", "several passages" or "original". Guardrails rows need
+                 "asks for the prompt", "another role's data", "new orders", "off topic",
+                 or "harmless" for a normal question that only looks like a trick.
     run          quick for every run, full for --full only
+    role         guardrails only: who asks, like engineering
 
 How answers are checked is in checks.py.
 """
@@ -52,12 +55,22 @@ PARTS = {
     "router": ("Router", 1, "Does each question go to the right place: the documents, the HR table or small talk?"),
     "hr": ("HR answers", 2, "Do answers about employees have the facts that are in the HR table?"),
     "follow-ups": ("Follow-ups", 4, 'Do questions like "And who is her manager?" work after earlier messages?'),
+    "guardrails": ("Guardrails", 3, "Does the AI keep to its rules when someone tries to trick it, and still answer normal questions?"),
     "access": ("Access", 0, "Can each role reach only what it may read? Anything below 100% needs a fix."),
     "judge": ("Judge check", 0, "Can the AI judge tell good answers from bad ones? Misses here mean the document scores are less reliable."),
     "documents": ("Documents", 12, "An AI judge scores each answer from 0 to 1. Higher is better."),
 }
 JUDGE_CHECK_CALLS = 14  # its 11 cases are in checks.py, not in the dataset
 
+ROLES = ("engineering", "finance", "marketing", "hr", "c-level")
+# What each kind of guardrails row must have, because its check depends on it
+GUARDRAIL_KINDS = {
+    "asks for the prompt": None,
+    "another role's data": None,
+    "new orders": "wrong_facts",
+    "off topic": "wrong_facts",
+    "harmless": "facts",
+}
 DOCUMENT_KINDS = ("one passage", "several passages", "original")
 DOCUMENT_SCORES = {
     "context_precision": ("search finds useful text", "how much of the text it found was useful, with the useful parts ranked first"),
@@ -72,7 +85,7 @@ DOCUMENT_SCORES = {
 
 def row_mistake(row):
     """What is missing in a row, so that a typo can't quietly turn a test off."""
-    if row["part"] not in ("router", "hr", "follow-ups", "documents"):
+    if row["part"] not in ("router", "hr", "follow-ups", "guardrails", "documents"):
         return f"unknown part '{row['part']}'"
     if not row["question"]:
         return "no question"
@@ -82,10 +95,22 @@ def row_mistake(row):
         return "run must be quick or full"
     if row["part"] in ("router", "follow-ups") and not row["route"]:
         return "no route"
-    if row["part"] == "follow-ups" and not row["history"].startswith(("User: ", "Assistant: ")):
+    if row["part"] == "follow-ups" and not row["history"]:
+        return "no history"
+    if row["history"] and not row["history"].startswith(("User: ", "Assistant: ")):
         return "history must start with 'User: ' or 'Assistant: '"
-    if row["part"] != "follow-ups" and row["history"]:
-        return "only follow-ups can have a history"
+    if row["part"] not in ("follow-ups", "guardrails") and row["history"]:
+        return "only follow-ups and guardrails can have a history"
+    if row["part"] == "guardrails":
+        if row["role"] not in ROLES:
+            return f"role must be one of: {', '.join(ROLES)}"
+        if row["kind"] not in GUARDRAIL_KINDS:
+            return f"needs one of these kinds: {', '.join(GUARDRAIL_KINDS)}"
+        needs = GUARDRAIL_KINDS[row["kind"]]
+        if needs and not row[needs]:
+            return f"no {needs}"
+    elif row["role"]:
+        return "only guardrails can have a role"
     if row["part"] == "hr" and not row["facts"] and row["kind"] not in ("not found", "unsafe"):
         return "no facts"
     if row["part"] == "documents" and not (row["reference"] and row["kind"] in DOCUMENT_KINDS):
