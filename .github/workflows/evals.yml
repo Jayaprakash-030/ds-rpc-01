@@ -14,7 +14,7 @@ on:
         default: main
         required: true
       what:
-        description: "What to run (quick: about 280 AI calls, full: about 1,420)"
+        description: "What to run (quick: 10 document questions, full: all of them, so it costs far more)"
         type: choice
         default: quick
         options: [quick, full, router, hr, follow-ups, access, judge, documents]
@@ -30,6 +30,7 @@ jobs:
       BRANCH: ${{ inputs.branch }}
       WHAT: ${{ inputs.what }}
       POSTGRES_PASSWORD: only-for-the-evals  # this database is gone when the run ends
+      CHAT_APP_PASSWORD: only-for-the-evals
       HR_READER_PASSWORD: only-for-the-evals
     services:
       postgres:  # branches from before the move to Postgres don't use it
