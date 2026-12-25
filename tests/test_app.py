@@ -21,6 +21,7 @@ from langchain_core.runnables import RunnableLambda
 # The app reads these while it is imported, so they come first. They win over a local .env.
 os.environ["OPENAI_API_KEY"] = "not-a-real-key"
 os.environ["PERSIST_DIRECTORY"] = tempfile.mkdtemp()
+os.environ["LANGFUSE_PUBLIC_KEY"] = ""  # the test questions are not traced
 
 from app import auth
 from app.config.rag_config import RAGConfig
