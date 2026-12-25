@@ -3,7 +3,7 @@ import os
 from contextlib import asynccontextmanager
 from typing import List
 from pathlib import Path
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -17,10 +17,16 @@ env_path = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(dotenv_path=env_path)
 
 from app.utils.query_router import QueryRouter
-from app.utils.tracing import ChatTrace, start_tracing, stop_tracing
+from app.utils.tracing import ChatTrace, save_feedback, start_tracing, stop_tracing
 from app.services.hr_sql_service import HRSQLService
 from app.services.chitchat_service import ChitchatService
-from app.auth import authenticate_user, create_access_token, decode_access_token
+from app.auth import (
+    authenticate_user,
+    create_access_token,
+    create_feedback_token,
+    decode_access_token,
+    read_feedback_token,
+)
 from app.config.rag_config import RAGConfig
 from app.services.rag_service import RAGService
 
@@ -182,7 +188,14 @@ def query(
     trace = ChatTrace(message.message, user["role"])
     response = trace.run(answer_question, message, user)
     trace.finish(response["answer"])
-    return response
+    return {**response, **feedback_field(trace, user)}
+
+
+def feedback_field(trace: ChatTrace, user: dict) -> dict:
+    # Without tracing there is nowhere to save a rating, so the web app gets no token and shows no buttons
+    if trace.trace_id is None:
+        return {}
+    return {"feedback_token": create_feedback_token(user["username"], trace.trace_id)}
 
 
 def answer_question(message: ChatRequest, user: dict) -> dict:
@@ -292,7 +305,7 @@ def query_stream(
                     yield _sse("sources", {"sources": payload})
                 elif kind == "token":
                     yield _sse("token", {"content": payload})
-            yield _sse("done", {"role": user["role"]})
+            yield _sse("done", {"role": user["role"], **feedback_field(trace, user)})
         except PermissionError as exc:
             yield _sse("error", {"detail": str(exc)})
         except Exception:
@@ -310,3 +323,20 @@ def query_stream(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+class FeedbackRequest(BaseModel):
+    feedback_token: str
+    helpful: bool
+    comment: str = Field("", max_length=1000)
+
+
+@app.post("/feedback")
+@limiter.limit("60/minute")
+def feedback(request: Request, rating: FeedbackRequest, user=Depends(authenticate_token)):
+    answer = read_feedback_token(rating.feedback_token, user["username"])
+    if answer is None:
+        raise HTTPException(status_code=403, detail="You can only rate answers to your own questions.")
+    if not save_feedback(**answer, helpful=rating.helpful, comment=rating.comment.strip()):
+        raise HTTPException(status_code=503, detail="Ratings are turned off.")
+    return {"status": "ok"}
