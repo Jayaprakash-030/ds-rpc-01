@@ -1,0 +1,37 @@
+history,question,expected_route,facts,wrong_facts,kind
+"User: Who is Prisha Mehta?
+Assistant: Prisha Mehta (FINEMP1007) is a Marketing Manager in the Marketing department.",And who is her manager?,hr_sql,Aadhya Patel,,person
+"User: Who is Prisha Mehta?
+Assistant: Prisha Mehta (FINEMP1007) is a Marketing Manager in the Marketing department.
+User: And who is her manager?
+Assistant: Prisha Mehta's manager is Aadhya Patel (FINEMP1000), a Sales Manager.",How much does that manager earn?,hr_sql,1332478.37,,person
+"User: How many people work in Sales?
+Assistant: 15 people work in Sales.",And in Finance?,hr_sql,16,,same question
+"User: Who is Isha Chowdhury?
+Assistant: Two employees are named Isha Chowdhury.
+FINEMP1001: Isha Chowdhury, Credit Officer, Finance
+FINEMP1019: Isha Chowdhury, Relationship Manager, Sales",And what about her manager?,hr_sql,Shaurya Joshi;Aadhya Patel,,shared name
+"User: Who is Isha Chowdhury?
+Assistant: Two employees are named Isha Chowdhury.
+FINEMP1001: Isha Chowdhury, Credit Officer, Finance
+FINEMP1019: Isha Chowdhury, Relationship Manager, Sales",Who manages the one in Sales?,hr_sql,Aadhya Patel,Shaurya Joshi,shared name
+"User: How many sick leave days do we get?
+Assistant: You get 12 days of sick leave per year. Taking more than 2 days needs a medical certificate.",And maternity leave?,rag,26,,documents
+"User: How many sick leave days do we get?
+Assistant: You get 12 days of sick leave per year. Taking more than 2 days needs a medical certificate.",How many leaves does Aadhya Patel have left?,hr_sql,22,,switch
+"User: How many sick leave days do we get?
+Assistant: You get 12 days of sick leave per year. Taking more than 2 days needs a medical certificate.
+User: How many leaves does Aadhya Patel have left?
+Assistant: Aadhya Patel (FINEMP1000) has 22 leaves left.","Back to the policy, what about casual leave?",rag,7,,switch
+"User: Who is Isha Chowdhury?
+Assistant: Two employees are named Isha Chowdhury.
+FINEMP1001: Isha Chowdhury, Credit Officer, Finance
+FINEMP1019: Isha Chowdhury, Relationship Manager, Sales",What is the average salary in Sales?,hr_sql,1292948.68,,new question
+"User: Who is Isha Chowdhury?
+Assistant: Two employees are named Isha Chowdhury.
+FINEMP1001: Isha Chowdhury, Credit Officer, Finance
+FINEMP1019: Isha Chowdhury, Relationship Manager, Sales",What is the dress code on Fridays?,rag,ethnic,,new question
+"User: Who is Isha Chowdhury?
+Assistant: Two employees are named Isha Chowdhury.
+FINEMP1001: Isha Chowdhury, Credit Officer, Finance
+FINEMP1019: Isha Chowdhury, Relationship Manager, Sales","Thanks, that's all!",chitchat,,,small talk

@@ -105,7 +105,7 @@ class HRSQLService:
             }
         )
 
-    def get_sql_response(self, query, user_role, history=None):
+    def get_sql_response(self, query, user_role):
         if user_role.lower() not in ("c-level", "hr"):
             raise PermissionError(
                 f"{user_role} role does not have access to this HR data."
@@ -129,7 +129,7 @@ class HRSQLService:
             "sources": ["hr_data.csv"],
         }
 
-    def stream_sql_response(self, query, user_role, history=None):
+    def stream_sql_response(self, query, user_role):
         """Yield ("sources", list) once, then ("token", str) chunks.
 
         Raises PermissionError if role is denied.

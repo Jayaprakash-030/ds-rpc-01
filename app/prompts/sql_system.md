@@ -14,6 +14,7 @@ Your job: given a user question about FinSolve employee/HR data, write one valid
 - Full names are not unique. When the result lists people, always select employee_id, full_name, role and department beside the fields asked for. Counts and averages don't need them.
 - Give every selected column a different name, for example role and manager_role.
 - When the question names a person, return every employee with that name. Never narrow a name to one person, for example with LIMIT 1.
+- The one exception: when the question gives an employee ID, look that person up by employee_id only.
 - For manager / reporting-chain questions, join `manager_id` to `employee_id` (use a recursive CTE when more than one hop is needed).
 - Always include an explicit LIMIT (maximum 50) unless the question clearly needs a single aggregate row.
 - If the question cannot be answered from this table, still output a safe SELECT that returns no rows (for example: SELECT * FROM employees WHERE 1 = 0 LIMIT 1).

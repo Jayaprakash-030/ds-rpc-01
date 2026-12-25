@@ -163,14 +163,17 @@ def query(
     if not message.message or not message.message.strip():
         raise HTTPException(status_code=400, detail="message must not be empty")
 
-    route_result = query_router.getroute(query=message.message)
+    # A follow-up like "And her manager?" becomes a full question before anything reads it
+    question = rag_service.standalone_question(message.message, message.history)
+    route_result = query_router.getroute(query=question)
     route = route_result['route']
     if route == "rag":
         try:
             result = rag_service.get_response(
                 message.message,
                 user_role=user["role"],
-                history=message.history
+                history=message.history,
+                search_query=question,
             )
         except HTTPException:
             raise
@@ -187,9 +190,8 @@ def query(
     elif route == "hr_sql":
         try:
             result = hr_sql_service.get_sql_response(
-                query=message.message,
+                query=question,
                 user_role=user["role"],
-                history=None
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
@@ -206,7 +208,7 @@ def query(
     else:
         # chitchat + any unexpected route: no retrieval, empty sources
         try:
-            result = chitchat_service.get_response(message.message)
+            result = chitchat_service.get_response(question)
         except Exception:
             raise HTTPException(
                 status_code=503,
@@ -234,7 +236,8 @@ def query_stream(
         raise HTTPException(status_code=400, detail="message must not be empty")
 
     try:
-        route_result = query_router.getroute(query=message.message)
+        question = rag_service.standalone_question(message.message, message.history)
+        route_result = query_router.getroute(query=question)
         route = route_result["route"]
     except Exception:
         raise HTTPException(
@@ -256,15 +259,15 @@ def query_stream(
                     message.message,
                     user_role=user["role"],
                     history=message.history,
+                    search_query=question,
                 )
             elif route == "hr_sql":
                 events = hr_sql_service.stream_sql_response(
-                    query=message.message,
+                    query=question,
                     user_role=user["role"],
-                    history=None,
                 )
             else:
-                events = chitchat_service.stream_response(message.message)
+                events = chitchat_service.stream_response(question)
 
             for kind, payload in events:
                 if kind == "sources":

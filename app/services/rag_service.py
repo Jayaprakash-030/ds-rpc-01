@@ -56,15 +56,32 @@ class RAGService:
         max_turns = self.config.max_history_turns
         return normalized[-max_turns:]
 
+    def standalone_question(self, query, history=None):
+        """Turn a follow-up into a full question: "And her manager?" becomes "Who is Isha Chowdhury's manager?".
+
+        With no history, or if the rewrite fails, the question stays as the user typed it.
+        """
+        history = self._truncate_chat_history(history or [])
+        if not history or not self.config.enable_query_rewrite:
+            return query
+        try:
+            return self._rewrite_query(query, history) or query
+        except Exception:
+            return query
+
     def _rewrite_query(self, query, history):
         system_message='''
-Given the chat history and the latest user question, rewrite the latest question as a standalone search query for a document store.
+Given the chat history and the latest user message, write the latest message as a full question that makes sense without the history. The full question is used to choose between company documents and the employee table, and then to look up the answer.
 
 Rules:
-- Include needed context from history (names, topics, entities).
-- If the question is already standalone, return it unchanged.
+- Replace words like "she", "that" or "the second one" with the name or topic from the history that they stand for.
+- If the message leaves out what it asks for (like "And Finance?"), take that from the history.
+- Otherwise keep the user's own words. Do not add anything the user did not ask for.
+- If the message already makes sense without the history, return it unchanged, even if the history is about something else.
+- If the message is a greeting, thanks or small talk, return it unchanged.
+- Several employees can have the same name. If the user means one of them, add the employee ID that the history gives for that person. If it is not clear which one, use the name without an ID.
 - Do NOT answer the question.
-- Return ONLY the rewritten query text.
+- Return ONLY the full question.
         '''
         messages= [
             SystemMessage(content=system_message)
@@ -98,20 +115,16 @@ Rules:
         self,
         query,
         user_role,
-        history=None
+        history=None,
+        search_query=None,
     ):
+        """Search with search_query, a full question from standalone_question. Without it, one is made here."""
+        search_query = search_query or self.standalone_question(query, history)
 
         if history:
             history = self._truncate_chat_history(history)
         else:
             history=[]
-
-        standalone_query = query
-        if history and self.config.enable_query_rewrite:
-            try:
-                standalone_query = self._rewrite_query(query, history)
-            except Exception:
-                standalone_query=query
 
         k = self.config.top_k
         if user_role.lower() == "c-level":
@@ -162,7 +175,7 @@ Rules:
         question_answer_chain = create_stuff_documents_chain(self.llm, prompt)
 
         t0 = time.time()
-        docs = retriever.invoke(standalone_query)
+        docs = retriever.invoke(search_query)
         t1 = time.time()
 
         result = question_answer_chain.invoke({"input": query, "context": docs, "chat_history": chat_history})
@@ -186,19 +199,14 @@ Rules:
             },
         }
 
-    def stream_response(self, query, user_role, history=None):
+    def stream_response(self, query, user_role, history=None, search_query=None):
         """Yield ("sources", list) once, then ("token", str) chunks."""
+        search_query = search_query or self.standalone_question(query, history)
+
         if history:
             history = self._truncate_chat_history(history)
         else:
             history = []
-
-        standalone_query = query
-        if history and self.config.enable_query_rewrite:
-            try:
-                standalone_query = self._rewrite_query(query, history)
-            except Exception:
-                standalone_query = query
 
         k = self.config.top_k
         if user_role.lower() == "c-level":
@@ -243,7 +251,7 @@ Rules:
             ("human", "{input}"),
         ])
         question_answer_chain = create_stuff_documents_chain(self.llm, prompt)
-        docs = retriever.invoke(standalone_query)
+        docs = retriever.invoke(search_query)
         sources = list(
             dict.fromkeys(doc.metadata.get("source") for doc in docs if doc.metadata.get("source"))
         )
