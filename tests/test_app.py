@@ -318,3 +318,22 @@ def test_no_ratings_without_tracing(monkeypatch, chat_route):
     headers, token = ask(chat_route, "Tony")
     assert token is None
     assert rate(headers, auth.create_feedback_token("Tony", "trace-1"), helpful=True) == 503
+
+
+# --- Failures ---
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+@pytest.mark.parametrize("route, broken", [
+    ("rag", "rag_service._build_retriever"),
+    ("hr_sql", "hr_sql_service._run_sql_with_retry"),
+    ("chitchat", "chitchat_service._chain"),
+])
+def test_failed_question_is_logged(monkeypatch, caplog, chat_route, route, broken):
+    service, method = broken.split(".")
+    monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": route})
+    monkeypatch.setattr(getattr(main, service), method, MagicMock(side_effect=RuntimeError("OpenAI is down")))
+
+    headers = {"Authorization": f"Bearer {auth.create_access_token('Tony', 'hr')}"}
+    call("POST", chat_route, headers=headers, json={"message": "What is the leave policy?"})
+    assert [record.message for record in caplog.records] == ["Question failed"]

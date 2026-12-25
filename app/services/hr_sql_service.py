@@ -1,5 +1,6 @@
 import os
 import json
+import logging
 from pathlib import Path
 
 from langchain_openai import ChatOpenAI
@@ -12,6 +13,8 @@ load_dotenv(dotenv_path=".env")
 from app.config.rag_config import RAGConfig
 from app.services.hr_db import get_schema_description, run_select
 from app.utils.tracing import trace_sql
+
+logger = logging.getLogger(__name__)
 
 SQL_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "sql_system.md"
 HR_QUERY_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "hr_query_system.md"
@@ -116,6 +119,7 @@ class HRSQLService:
         try:
             _sql, sql_results = self._run_sql_with_retry(query)
         except Exception:
+            logger.exception("Question failed")
             return {"answer": _SQL_FAILURE_ANSWER, "sources": []}
 
         if sql_results is None:
@@ -124,6 +128,7 @@ class HRSQLService:
         try:
             answer = self._synthesize_answer(query, sql_results)
         except Exception:
+            logger.exception("Question failed")
             return {"answer": _ANSWER_FAILURE_MESSAGE, "sources": ["hr_data.csv"]}
 
         return {
@@ -144,6 +149,7 @@ class HRSQLService:
         try:
             _sql, sql_results = self._run_sql_with_retry(query)
         except Exception:
+            logger.exception("Question failed")
             yield ("sources", [])
             yield ("token", _SQL_FAILURE_ANSWER)
             return
@@ -166,6 +172,7 @@ class HRSQLService:
                 if chunk:
                     yield ("token", chunk)
         except Exception:
+            logger.exception("Question failed")
             yield ("token", _ANSWER_FAILURE_MESSAGE)
 
 

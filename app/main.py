@@ -204,6 +204,7 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
         except HTTPException:
             raise
         except Exception:
+            logger.exception("Question failed")
             raise HTTPException(status_code=503,
                 detail="Chat service temporarily unavailable. Please try again.")
 
@@ -224,6 +225,7 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
         except HTTPException:
             raise
         except Exception:
+            logger.exception("Question failed")
             raise HTTPException(status_code=503,
             detail="Chat service is temporarily unavailable. Please try again")
         return {
@@ -236,6 +238,7 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
         try:
             result = chitchat_service.get_response(question)
         except Exception:
+            logger.exception("Question failed")
             raise HTTPException(
                 status_code=503,
                 detail="Chat service temporarily unavailable. Please try again.",
@@ -265,6 +268,7 @@ def query_stream(
     try:
         question, route = trace.run(choose_route, message)
     except Exception:
+        logger.exception("Question failed")
         raise HTTPException(
             status_code=503,
             detail="Chat service temporarily unavailable. Please try again.",
@@ -302,6 +306,8 @@ def query_stream(
         except PermissionError as exc:
             yield _sse("error", {"detail": str(exc)})
         except Exception:
+            # The answer has already started, so only the log can tell that it broke off
+            logger.exception("Question failed")
             yield _sse(
                 "error",
                 {"detail": "Chat service temporarily unavailable. Please try again."},
