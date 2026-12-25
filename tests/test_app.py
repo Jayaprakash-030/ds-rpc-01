@@ -9,6 +9,7 @@ import base64
 import json
 import math
 import os
+import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
@@ -288,6 +289,27 @@ def test_only_the_person_who_asked_can_rate(langfuse):
     # And a feedback token is no login
     assert call("GET", "/test", headers={"Authorization": f"Bearer {token}"}).status_code == 401
     langfuse.create_score.assert_not_called()
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_traces_and_ratings_are_sent_before_lambda_pauses(langfuse, monkeypatch, chat_route):
+    headers, token = ask(chat_route, "Tony")
+    langfuse.flush.assert_not_called()  # anywhere else they go in the background
+
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "finsolve-chat")
+    ask(chat_route, "Tony")
+    langfuse.flush.assert_called_once()
+    assert rate(headers, token, helpful=True) == 200
+    assert langfuse.flush.call_count == 2
+
+
+def test_slow_langfuse_does_not_hold_up_the_answer(langfuse, monkeypatch):
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "finsolve-chat")
+    monkeypatch.setattr(tracing, "SEND_SECONDS", 0.1)
+    langfuse_answers = threading.Event()
+    langfuse.flush.side_effect = langfuse_answers.wait
+    ask("/chat", "Tony")  # would wait here forever
+    langfuse_answers.set()
 
 
 @pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
