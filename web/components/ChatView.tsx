@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, errorMessage, sendChatStream } from "@/lib/api";
 import type { AuthSession, ChatHistoryMessage, UiMessage } from "@/lib/types";
+import { FeedbackButtons } from "./FeedbackButtons";
 
 interface ChatViewProps {
   session: AuthSession;
@@ -107,6 +108,13 @@ export function ChatView({
               ),
             );
           },
+          onDone: (_role, feedbackToken) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, feedbackToken } : m,
+              ),
+            );
+          },
         },
         controller.signal,
       );
@@ -194,6 +202,12 @@ export function ChatView({
                     ))}
                   </ul>
                 </details>
+              ) : null}
+              {message.feedbackToken ? (
+                <FeedbackButtons
+                  accessToken={session.accessToken}
+                  feedbackToken={message.feedbackToken}
+                />
               ) : null}
             </article>
           ))}
