@@ -86,7 +86,7 @@ pytest tests
 ```
 Postgres has to be running. The tests fill a database of their own (`finsolve_test`), so your data stays as it is.
 
-GitHub runs these on every pull request (`.github/workflows/tests.yml`). They check that the app starts, that login and tokens work, that unsafe SQL is refused, and that each role reaches only its own data. They need no OpenAI key.
+GitHub runs these on every pull request (`.github/workflows/tests.yml`). They check that the app starts, that login and tokens work, that unsafe SQL is refused, that each role reaches only its own data, and that ratings are saved on the right question. They need no OpenAI key.
 
 ## Evaluation
 ```bash
@@ -115,7 +115,9 @@ LANGFUSE_PUBLIC_KEY=pk-lf-...
 LANGFUSE_SECRET_KEY=sk-lf-...
 LANGFUSE_BASE_URL=https://us.cloud.langfuse.com   # or https://cloud.langfuse.com for an EU account
 ```
-Without the keys, nothing is saved. Evals are never traced. The code is in `app/utils/tracing.py`.
+With tracing on, the web app shows a thumbs up and a thumbs down under each answer. A click is saved on that question's trace as a score named `user-feedback`: true for up, false for down, with the reason as its comment. To find the bad answers, filter the traces by that score. Only the person who asked can rate an answer, and a new click replaces the old one.
+
+Without the keys, nothing is saved and the buttons stay hidden. Evals are never traced. The code is in `app/utils/tracing.py`.
 
 ## API endpoints
 - `POST /login` — exchange Basic credentials for a JWT
@@ -124,6 +126,7 @@ Without the keys, nothing is saved. Evals are never traced. The code is in `app/
 - `GET /test` — authenticated bearer-token check
 - `POST /chat` — authenticated role-aware RAG response (JSON)
 - `POST /chat/stream` — same chat flow over SSE (`token` / `sources` / `done` / `error`)
+- `POST /feedback` — rate an answer, with the `feedback_token` that came with it
 
 ## Configuration
 Production RAG defaults live in `app/config/rag_config.py`:

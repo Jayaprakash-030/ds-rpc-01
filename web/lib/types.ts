@@ -24,6 +24,13 @@ export interface ChatResponse {
   answer: string;
   sources: string[];
   role: string;
+  feedback_token?: string;
+}
+
+export interface FeedbackRequest {
+  feedback_token: string;
+  helpful: boolean;
+  comment: string;
 }
 
 export interface AuthSession {
@@ -37,4 +44,6 @@ export interface UiMessage {
   role: "user" | "assistant";
   content: string;
   sources?: string[];
+  /** Comes with a finished answer when the backend can save a rating for it. */
+  feedbackToken?: string;
 }

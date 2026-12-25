@@ -57,6 +57,7 @@ class ChatTrace:
 
     def __init__(self, question, role):
         self.root = None
+        self.trace_id = None  # stays None when the question isn't traced
         self.answer = ""
         # A streamed answer is made in many short turns, each on any free thread.
         # Running them all in this context is what keeps them in the same trace.
@@ -75,6 +76,7 @@ class ChatTrace:
         ):
             _recorder.set(_StepRecorder())
             self.root = root
+            self.trace_id = root.trace_id
             # The copy still has this question open after the "with" ends here
             return copy_context()
 
@@ -105,6 +107,27 @@ class ChatTrace:
             self.root.update(level="ERROR", status_message=_without_keys(error))
         self.root.end()
         self.root = None
+
+
+def save_feedback(trace_id, answered_at, helpful, comment):
+    """Save a thumbs up or down on a question's trace. Returns False if tracing is off.
+
+    It is sent in the background, so a slow or broken Langfuse never holds up the user.
+    """
+    if _langfuse is None:
+        return False
+    _langfuse.create_score(
+        name="user-feedback",
+        value=1 if helpful else 0,
+        data_type="BOOLEAN",
+        comment=comment,
+        trace_id=trace_id,
+        # Langfuse replaces a score that has the same name, id and time, so a changed
+        # rating takes the place of the first one. That's why the time is the answer's.
+        score_id=f"user-feedback-{trace_id}",
+        timestamp=answered_at,
+    )
+    return True
 
 
 def trace_sql(run_sql, sql):

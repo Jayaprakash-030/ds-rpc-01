@@ -109,7 +109,29 @@ def decode_access_token(token:str):
         "username": username,
         "role": role,
     }
-    
+
+
+def create_feedback_token(username: str, trace_id: str) -> str:
+    """Goes out with an answer and comes back with its rating. Signed, so it can't be made up or changed."""
+    payload = {"sub": username, "trace_id": trace_id, "iat": datetime.now(timezone.utc)}
+    return jwt.encode(payload, os.getenv("JWT_SECRET_KEY"), os.getenv("JWT_ALGORITHM", "HS256"))
+
+
+def read_feedback_token(token: str, username: str) -> Optional[dict]:
+    """The answer's trace and time, or None if this user didn't ask the question."""
+    try:
+        payload = jwt.decode(token, os.getenv("JWT_SECRET_KEY"), algorithms=os.getenv("JWT_ALGORITHM", "HS256"))
+    except JWTError:
+        return None
+
+    if payload.get("sub") != username or "trace_id" not in payload:
+        return None
+
+    return {
+        "trace_id": payload["trace_id"],
+        "answered_at": datetime.fromtimestamp(payload["iat"], timezone.utc),
+    }
+
 
 if __name__ == "__main__":
 
