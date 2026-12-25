@@ -9,10 +9,8 @@ __pycache__
 .ruff_cache
 venv
 .venv
-vector_db
 evals
 results
-mlflow_runs
 node_modules
 dist
 build

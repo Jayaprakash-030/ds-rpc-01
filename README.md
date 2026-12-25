@@ -1,143 +1,115 @@
-# DS RPC 01 — FinSolve Internal RAG Chatbot (RBAC)
+# FinSolve internal chatbot
 
-Internal knowledge assistant for FinSolve Technologies with role-based access control, retrieval-augmented generation, and evaluation tooling. Built with FastAPI + Next.js, Chroma vector storage, and OpenAI models through LangChain.
+A chatbot for the employees of FinSolve, a fictional company. It answers from the company's documents and HR data, and each person gets answers only from what their role may read.
 
-## Highlights
-- Role-based access control (RBAC) across engineering, finance, HR, marketing, and general content
-- RAG pipeline with configurable chunking, hybrid retrieval (vector + BM25), and citations
-- Dockerized backend + Next.js frontend and local dev scripts
+When Finance asks "What was the gross margin in Q4?", the bot answers and names its source. When Marketing asks, the search never opens the finance documents.
 
-## Architecture
-- **Backend**: FastAPI service serving an authenticated `/chat` endpoint (CORS-enabled for the browser UI)
-- **Frontend**: Next.js + TypeScript app in `web/`
-- **Retrieval**: Chroma vector store + optional BM25 (hybrid)
-- **LLM/Embeddings**: OpenAI via LangChain
-- **Data**: Role-scoped markdown + CSV sources under `resources/data`
+**Built with:** FastAPI, LangChain, OpenAI, Postgres with pgvector, Next.js, Langfuse, Ragas
 
-## Repository layout
-- `app/` — FastAPI app, RAG service, and configuration
-- `web/` — Next.js + TypeScript UI
-- `resources/data/` — Source documents, organized by role
-- `chroma_db/` — Canonical production Chroma database
-- `tests/` — Tests that run on every pull request
-- `evals/` — The golden dataset, the checks and the command that runs them
-- `app/scripts/` — Ingestion and dataset generation scripts
-- `results/` — Evaluation outputs
+## What it does
+- **Answers from documents** with a search by meaning and by keyword, and names its sources
+- **Answers HR questions** like "How many people work in QA?" by writing SQL for the employees table
+- **Follows the conversation**, so "And who is her manager?" works
+- **Checks the role in code before it searches**, so it doesn't rely on the AI to keep a secret
 
-## Quickstart (local)
+| Role | Documents | Employees table |
+|---|---|---|
+| `c-level` | all | yes |
+| `hr` | HR and general | yes |
+| `finance`, `marketing`, `engineering` | their own and general | no |
+| any other | general | no |
 
-### 1) Create a virtual env and install deps
+## How it works
+```mermaid
+flowchart LR
+    web["Web app<br>(Next.js)"] --> api["API with login<br>(FastAPI)"]
+    api --> router{"Router:<br>what kind of question?"}
+    router -->|documents| search["Search what<br>the role may read"]
+    router -->|HR data| sql["AI writes SQL,<br>a read-only login runs it"]
+    router -->|small talk| answer["AI writes<br>the answer"]
+    search <--> db[("Postgres<br>+ pgvector")]
+    sql <--> db
+    search --> answer
+    sql --> answer
+```
+
+| Folder | What is in it |
+|---|---|
+| `app/` | The API, the search, the prompts and the script that loads the data |
+| `web/` | The web app |
+| `resources/data/` | The company's documents and HR data, one folder per role |
+| `evals/` | The test questions and the command that scores the answers |
+| `tests/` | Tests that run on every pull request |
+
+The models and search settings are in `app/config/rag_config.py`.
+
+## Results
+Quick eval run on December 25, 2026, before the data moved to Postgres:
+
+| Check | Right |
+|---|---|
+| The question goes to the right place | 38 of 38 |
+| HR answers | 31 of 31 |
+| Follow-up questions | 11 of 11 |
+| Each role reaches only its own data | 63 of 63 |
+
+An AI judge scored the document answers from 0 to 1, on five questions of each kind:
+
+| Answer is in | Found text is useful | Found all it needs | Sticks to the documents | Fits the question |
+|---|---|---|---|---|
+| one passage | 0.84 | 0.84 | 0.71 | 0.51 |
+| several passages | 0.49 | 0.67 | 0.79 | 0.65 |
+
+Questions that need several passages are the weakest spot.
+
+## Setup
+You need Python 3.10, Node.js 20.9 or newer, Docker and an OpenAI API key.
+
+**1. Install the packages**
 ```bash
-python -m venv .venv
+python3.10 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2) Configure environment
-Copy `.env.example` to `.env` at the repo root and fill in values:
+**2. Fill in the settings**
 ```bash
 cp .env.example .env
+python -m app.scripts.hash_password --password "your password"
 ```
+`.env` explains each setting. The second command prints the password hash that goes into `AUTH_USERS_JSON`.
 
-Required:
+**3. Start Postgres and load the data**
 ```bash
-OPENAI_API_KEY=your_api_key_here
-JWT_SECRET_KEY=replace_with_a_long_random_secret
-AUTH_USERS_JSON=[{"username":"Tony","password_hash":"<bcrypt-hash>","role":"engineering"}]
-```
-
-Optional / frontend-related:
-- `CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000` — browser origins allowed to call the API
-- `NEXT_PUBLIC_API_URL=http://localhost:8000` — URL the **browser** uses to reach the API (not a Docker-internal hostname)
-- `JWT_ALGORITHM=HS256`
-- `ACCESS_TOKEN_EXPIRE_MINUTES=30`
-- `LANGFUSE_*` — see [Tracing](#tracing)
-
-### 3) Ingest docs (build the vector DB)
-```bash
+docker compose up -d --wait db
 python app/scripts/ingest_docs.py
 ```
-This rebuilds the production database under `chroma_db/`.
+Run the second command again after a file in `resources/data` changes.
 
-### 4) Start the backend
+**4. Start the API**
 ```bash
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+uvicorn app.main:app --reload
 ```
 
-### 5) Start the frontend (Next.js)
+**5. Start the web app**, in a second terminal
 ```bash
 cd web
-npm install
+npm ci
 npm run dev
 ```
+Open http://localhost:3000 and log in. The API's routes are listed at http://localhost:8000/docs.
 
-Open the UI at `http://localhost:3000`. The app should call the API at `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`).
+To run everything in Docker instead, do steps 1 to 3 and then `docker compose up --build`.
 
-## Tests
+## Tests and evals
 ```bash
-pip install pytest
-pytest tests
+pip install pytest==9.1.1
+pytest tests                  # does the code work? No OpenAI key needed
+python evals/run_evals.py     # are the answers good? A few hundred AI calls
 ```
-GitHub runs these on every pull request (`.github/workflows/tests.yml`). They check that the app starts, that login and tokens work, that unsafe SQL is refused, that each role reaches only its own data, and that ratings are saved on the right question. They need no OpenAI key.
+Both need Postgres running. The tests use a database of their own, so your data stays as it is.
 
-## Evaluation
-```bash
-python evals/run_evals.py             # quick: about 280 AI calls
-python evals/run_evals.py --part hr   # one part: router, hr, follow-ups, access, judge or documents
-python evals/run_evals.py --full      # every document question: about 1,420 AI calls
-```
-This writes `results/eval_report.md` (the scores and every miss) and `results/eval_results.csv` (every answer). A run with `--part` or `--full` gets its own files.
+The evals write their scores and every miss to `results/eval_report.md`. To add a question, add a row to `evals/golden_dataset.csv`; the top of `evals/run_evals.py` explains the columns.
 
-- `evals/golden_dataset.csv` — every question, and what the app should do with it
-- `evals/checks.py` — how each kind of answer is checked
-- `evals/run_evals.py` — runs the checks and writes the report
-
-To add a test, add a row to the dataset. This one is a complete test:
-
-| part | question | facts | run |
-|---|---|---|---|
-| hr | How many people work in QA? | 7 | quick |
-
-The top of `run_evals.py` explains every column.
-
-## Tracing
-Each chat question can be saved to [Langfuse](https://langfuse.com) as a trace: the rewrite, the router's choice, the passages or SQL rows it found, and the answer, with time, tokens and cost. To turn it on, add your project's keys to `.env` and restart the backend:
-```bash
-LANGFUSE_PUBLIC_KEY=pk-lf-...
-LANGFUSE_SECRET_KEY=sk-lf-...
-LANGFUSE_BASE_URL=https://us.cloud.langfuse.com   # or https://cloud.langfuse.com for an EU account
-```
-With tracing on, the web app shows a thumbs up and a thumbs down under each answer. A click is saved on that question's trace as a score named `user-feedback`: true for up, false for down, with the reason as its comment. To find the bad answers, filter the traces by that score. Only the person who asked can rate an answer, and a new click replaces the old one.
-
-Without the keys, nothing is saved and the buttons stay hidden. Evals are never traced. The code is in `app/utils/tracing.py`.
-
-## API endpoints
-- `POST /login` — exchange Basic credentials for a JWT
-- `GET /health` — liveness
-- `GET /ready` — readiness (API key + vector store)
-- `GET /test` — authenticated bearer-token check
-- `POST /chat` — authenticated role-aware RAG response (JSON)
-- `POST /chat/stream` — same chat flow over SSE (`token` / `sources` / `done` / `error`)
-- `POST /feedback` — rate an answer, with the `feedback_token` that came with it
-
-## Configuration
-Production RAG defaults live in `app/config/rag_config.py`:
-- `llm_model`, `embedding_model`, `temperature`
-- `chunk_size`, `chunk_overlap`, `top_k`
-- `hybrid_weight`
-
-## Docker
-Build and run backend + Next.js frontend:
-```bash
-docker compose up --build
-```
-- Backend: `http://localhost:8000`
-- Frontend (Next.js): `http://localhost:3000`
-
-`NEXT_PUBLIC_API_URL` must be the URL the **browser** uses to reach the API (typically `http://localhost:8000` when ports are published to the host). Do **not** set it to `http://backend:8000` — that hostname only resolves inside the Docker network.
-
-The Next.js image expects `output: 'standalone'` in `web/next.config` (see `web/Dockerfile`).
-
-## Notes
-- Local and container deployments both use the canonical `chroma_db/` database.
-- The RAG prompt and RBAC filtering are implemented in `app/services/rag_service.py`.
+## Tracing and ratings
+With [Langfuse](https://langfuse.com) keys in `.env`, each question is saved as a trace: where the router sent it, what it found, the answer, the time and the cost. The web app then shows a thumbs up and down under each answer, and the rating is saved with the trace.
