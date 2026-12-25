@@ -47,7 +47,7 @@ class HRSQLService:
             ]
         )
         chain = sql_prompt | self.llm | StrOutputParser()
-        return chain.invoke({"user_input": query}).strip()
+        return chain.invoke({"user_input": query}, config={"run_name": "Write SQL"}).strip()
 
     def _repair_sql(self, query: str, bad_sql: str, error: str) -> str:
         """One retry: ask the model to fix SQL using the database/guard error."""
@@ -73,7 +73,8 @@ class HRSQLService:
                 "user_input": query,
                 "bad_sql": bad_sql,
                 "error": error,
-            }
+            },
+            config={"run_name": "Fix SQL"},
         ).strip()
 
     def _run_sql_with_retry(self, query: str):
@@ -102,7 +103,8 @@ class HRSQLService:
             {
                 "SQL_RESULTS": sql_results_json,
                 "USER_QUESTION": query,
-            }
+            },
+            config={"run_name": "Answer"},
         )
 
     def get_sql_response(self, query, user_role):
@@ -158,7 +160,8 @@ class HRSQLService:
                 {
                     "SQL_RESULTS": sql_results_json,
                     "USER_QUESTION": query,
-                }
+                },
+                config={"run_name": "Answer"},
             ):
                 if chunk:
                     yield ("token", chunk)
