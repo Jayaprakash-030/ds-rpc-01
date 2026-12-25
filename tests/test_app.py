@@ -213,6 +213,23 @@ def test_questions_asked_together_get_their_own_rows():
     assert answers == [[{"employee_id": employee_id}] for employee_id in ids]
 
 
+# --- Document search ---
+
+
+def test_every_passage_says_where_it_is_from():
+    """Without the headings above it, "Cash Flow Analysis" could be about any quarter."""
+    passages = [p for p in main.rag_service.passages.all(roles=None) if p.metadata["role"] != "hr"]
+    for passage in passages:
+        headings = [f"{'#' * level} {passage.metadata.get(f'Header {level}')}" for level in range(1, 5)]
+        lines = [line.strip() for line in passage.page_content.splitlines()]
+        assert lines[0] == headings[0]
+        for heading in headings:
+            assert lines.count(heading) == (0 if heading.endswith(" None") else 1)
+
+    cash_flow = [p.page_content for p in passages if "**Cash Flow from Operations**: $300 million" in p.page_content]
+    assert len(cash_flow) == 1 and "## Q1 - January to March 2024" in cash_flow[0]
+
+
 # --- Role access ---
 
 
