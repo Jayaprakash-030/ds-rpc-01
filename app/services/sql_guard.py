@@ -1,14 +1,15 @@
-"""Validate LLM-generated SQL before it reaches DuckDB."""
+"""Validate LLM-generated SQL before it reaches Postgres."""
 
 from __future__ import annotations
 
 import re
 
 _FORBIDDEN = re.compile(
-    r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|"
-    r"COPY|EXPORT|IMPORT|PRAGMA|INSTALL|LOAD|CALL|EXECUTE|GRANT|REVOKE|"
-    r"VACUUM|CHECKPOINT|READ_CSV|READ_CSV_AUTO|READ_PARQUET|READ_JSON|"
-    r"ENABLE_PROFILING|ENABLE_LOGGING|QUERY|JSON_EXECUTE_SERIALIZED_SQL)\b",
+    r"\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|REPLACE|INTO|"
+    r"COPY|CALL|EXECUTE|GRANT|REVOKE|VACUUM|CHECKPOINT|"
+    # Postgres's own tables and functions: settings, files, waiting, other databases
+    r"INFORMATION_SCHEMA|PG_\w+|LO_\w+|SET_CONFIG|CURRENT_SETTING|DBLINK\w*|"
+    r"(?:QUERY|TABLE|SCHEMA|DATABASE|CURSOR)_TO_XML\w*)\b",
     re.IGNORECASE,
 )
 
