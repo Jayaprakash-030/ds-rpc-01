@@ -15,9 +15,18 @@ from app.services.vector_store import VectorStoreManager
 from pathlib import Path
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "finsolve_system.md"
 
+# Words found in most questions and documents say nothing about the topic.
+# "it" is left out because it could mean the IT team; "s" is what remains of "FinSolve's".
+COMMON_WORDS = set(
+    "a about an and are as at be by can could did do does for from how i in is its of on or our s "
+    "that the their there this to was we were what when where which who why with you".split()
+)
+
+
 def split_words(text: str) -> List[str]:
     """Words for keyword search, so "**PostgreSQL**:" matches "PostgreSQL". Decimals like 11.36 stay whole."""
-    return re.findall(r"\w+(?:[.,]\d+)*", text.lower())
+    words = re.findall(r"\w+(?:[.,]\d+)*", text.lower())
+    return [word for word in words if word not in COMMON_WORDS]
 
 
 class RAGService:
