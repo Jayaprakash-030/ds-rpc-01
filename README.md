@@ -82,9 +82,9 @@ GitHub runs these on every pull request (`.github/workflows/tests.yml`). They ch
 
 ## Evaluation
 ```bash
-python evals/run_evals.py             # quick: about 330 AI calls
-python evals/run_evals.py --part hr   # one part: router, hr, follow-ups, guardrails, access, judge or documents
-python evals/run_evals.py --full      # every document question: about 1,470 AI calls
+python evals/run_evals.py             # quick: about 280 AI calls
+python evals/run_evals.py --part hr   # one part: router, hr, follow-ups, access, judge or documents
+python evals/run_evals.py --full      # every document question: about 1,420 AI calls
 ```
 This writes `results/eval_report.md` (the scores and every miss) and `results/eval_results.csv` (every answer). A run with `--part` or `--full` gets its own files.
 
@@ -125,8 +125,6 @@ Production RAG defaults live in `app/config/rag_config.py`:
 - `llm_model`, `embedding_model`, `temperature`
 - `chunk_size`, `chunk_overlap`, `top_k`
 - `hybrid_weight`
-- `max_message_chars` — a longer message is refused with a 413 before any AI call
-- `max_history_chars` — how much of the earlier chat goes to the AI, newest first
 
 ## Docker
 Build and run backend + Next.js frontend:
