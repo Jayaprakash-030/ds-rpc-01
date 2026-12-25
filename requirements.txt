@@ -15,6 +15,7 @@ rank-bm25==0.2.2
 
 # --- Database ---
 psycopg[binary]==3.3.11
+certifi==2026.11.20
 
 # --- Login ---
 passlib[bcrypt]==1.7.4

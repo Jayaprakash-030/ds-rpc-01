@@ -53,7 +53,7 @@ class WordEmbeddings(Embeddings):
 def new_test_database():
     # A database can't be created from inside itself, so this goes through the one every server has
     os.environ["POSTGRES_DB"] = "postgres"
-    conn = database.connect()
+    conn = database.connect_owner()
     conn.autocommit = True
     conn.execute("DROP DATABASE IF EXISTS finsolve_test WITH (FORCE)")
     conn.execute("CREATE DATABASE finsolve_test")
@@ -194,6 +194,17 @@ def test_unsafe_sql_from_the_ai_changes_nothing():
 ])
 def test_database_refuses_what_the_guard_might_miss(sql):
     with database.connect_hr_reader() as conn, pytest.raises(psycopg.Error):
+        conn.execute(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT salary FROM employees",
+    "DELETE FROM passages",
+    "CREATE TABLE copied (id int)",
+    "ALTER ROLE hr_reader PASSWORD 'changed'",
+])
+def test_app_login_has_only_the_rights_it_needs(sql):
+    with database.connect() as conn, pytest.raises(psycopg.Error):
         conn.execute(sql)
 
 

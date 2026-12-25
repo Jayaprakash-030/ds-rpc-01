@@ -1,11 +1,16 @@
 """The Postgres database that holds the document passages and the employees table.
 
-Postgres runs on its own, beside the app. The settings and the two passwords come from .env.
+Postgres runs on its own, beside the app or at a provider like Neon. The settings and passwords come from .env.
+There are three logins:
+- the owner makes the tables and loads the data. Only the ingestion script and the tests use it.
+- chat_app is the app's own. It reads the passages.
+- hr_reader runs the SQL written by the AI. It reads the employees table.
 """
 
 import os
 from pathlib import Path
 
+import certifi
 import psycopg
 from dotenv import load_dotenv
 from psycopg import sql
@@ -45,6 +50,18 @@ CREATE TABLE IF NOT EXISTS employees (
 );
 """
 
+# What each login may do. Everything that isn't listed is refused.
+LOGINS = {
+    "chat_app": """
+        GRANT SELECT ON passages TO chat_app;
+        GRANT SELECT (employee_id) ON employees TO chat_app;  -- enough to count them for /ready
+    """,
+    "hr_reader": """
+        ALTER ROLE hr_reader SET statement_timeout = '5s';
+        GRANT SELECT ON employees TO hr_reader;
+    """,
+}
+
 
 def _setting(name):
     value = os.getenv(name)
@@ -54,19 +71,29 @@ def _setting(name):
 
 
 def _open(user, password):
+    sslmode = os.getenv("POSTGRES_SSLMODE", "prefer")
+    # verify-full also checks that the server is who it says it is, against the usual list of authorities
+    authorities = {"sslrootcert": certifi.where()} if sslmode == "verify-full" else {}
     return psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
         port=os.getenv("POSTGRES_PORT", "5432"),
         dbname=os.getenv("POSTGRES_DB", "finsolve"),
         user=user,
         password=password,
-        connect_timeout=5,
+        connect_timeout=10,  # a sleeping Neon database needs a moment to wake up
+        sslmode=sslmode,
+        **authorities,
     )
 
 
-def connect():
-    """The app's own login. "with connect() as conn:" saves the changes and closes at the end."""
+def connect_owner():
+    """The login that owns the tables. "with connect_owner() as conn:" saves the changes and closes at the end."""
     return _open(os.getenv("POSTGRES_USER", "postgres"), _setting("POSTGRES_PASSWORD"))
+
+
+def connect():
+    """The app's own login."""
+    return _open("chat_app", _setting("CHAT_APP_PASSWORD"))
 
 
 def connect_hr_reader():
@@ -79,14 +106,15 @@ def connect_hr_reader():
 
 
 def create_tables(conn):
-    """Create whatever is missing: the tables, the hr_reader login and its rights."""
+    """Create whatever is missing: the tables, the two logins and their rights."""
     conn.execute(TABLES)
-    if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = 'hr_reader'").fetchone():
-        conn.execute("CREATE ROLE hr_reader")
-    password = sql.Literal(_setting("HR_READER_PASSWORD"))
-    conn.execute(sql.SQL("ALTER ROLE hr_reader LOGIN PASSWORD {}").format(password))
-    conn.execute("ALTER ROLE hr_reader SET statement_timeout = '5s'")
-    conn.execute("GRANT SELECT ON employees TO hr_reader")
+    for login, rights in LOGINS.items():
+        name = sql.Identifier(login)
+        if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [login]).fetchone():
+            conn.execute(sql.SQL("CREATE ROLE {}").format(name))
+        password = sql.Literal(_setting(f"{login.upper()}_PASSWORD"))
+        conn.execute(sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(name, password))
+        conn.execute(rights)
     # Without these, any login could make tables of its own
     conn.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
     conn.execute(sql.SQL("REVOKE TEMPORARY ON DATABASE {} FROM PUBLIC").format(sql.Identifier(conn.info.dbname)))

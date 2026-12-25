@@ -12,7 +12,7 @@ if str(ROOT_DIR) not in sys.path:
 from app.config.rag_config import RAGConfig
 from langchain_community.document_loaders import DirectoryLoader, TextLoader, CSVLoader
 from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
-from app.services.database import connect, create_tables
+from app.services.database import connect_owner, create_tables
 from app.services.hr_db import load_employees
 from app.services.vector_store import PassageStore
 
@@ -176,7 +176,7 @@ def run_ingestion(config: RAGConfig, min_chunk_size: int = 1000, max_chunk_size:
     embeddings = store.embed(all_chunks)
 
     # One transaction: if anything fails, the database keeps what it had
-    with connect() as conn:
+    with connect_owner() as conn:
         create_tables(conn)
         store.replace_all(conn, all_chunks, embeddings)
         load_employees(conn)
