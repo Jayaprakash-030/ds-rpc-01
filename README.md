@@ -19,8 +19,8 @@ Internal knowledge assistant for FinSolve Technologies with role-based access co
 - `web/` — Next.js + TypeScript UI
 - `resources/data/` — Source documents, organized by role
 - `chroma_db/` — Canonical production Chroma database
-- `evals/` — Evaluation datasets
-- `app/scripts/` — Ingestion and evaluation scripts
+- `evals/` — The golden dataset, the checks and the command that runs them
+- `app/scripts/` — Ingestion and dataset generation scripts
 - `results/` — Evaluation outputs
 
 ## Quickstart (local)
@@ -72,12 +72,24 @@ npm run dev
 Open the UI at `http://localhost:3000`. The app should call the API at `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`).
 
 ## Evaluation
-Stop the backend first (it locks the HR database), then run:
 ```bash
-python app/scripts/run_evals.py          # quick: about 280 AI calls
-python app/scripts/run_evals.py --full   # all 74 document questions: about 1,050 AI calls
+python evals/run_evals.py             # quick: about 280 AI calls
+python evals/run_evals.py --part hr   # one part: router, hr, follow-ups, access, judge or documents
+python evals/run_evals.py --full      # every document question: about 1,420 AI calls
 ```
-This scores the router, HR answers, follow-up questions, role access, the AI judge and document answers, and writes `results/eval_report.md`.
+This writes `results/eval_report.md` (the scores and every miss) and `results/eval_results.csv` (every answer). A run with `--part` or `--full` gets its own files.
+
+- `evals/golden_dataset.csv` — every question, and what the app should do with it
+- `evals/checks.py` — how each kind of answer is checked
+- `evals/run_evals.py` — runs the checks and writes the report
+
+To add a test, add a row to the dataset. This one is a complete test:
+
+| part | question | facts | run |
+|---|---|---|---|
+| hr | How many people work in QA? | 7 | quick |
+
+The top of `run_evals.py` explains every column.
 
 ## API endpoints
 - `POST /login` — exchange Basic credentials for a JWT
