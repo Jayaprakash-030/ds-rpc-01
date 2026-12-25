@@ -47,6 +47,14 @@ async function parseJson<T>(response: Response): Promise<T> {
   }
 }
 
+/** The API's own explanation, like "The limit is 4,000.", if it sent one. */
+async function failureText(response: Response): Promise<string> {
+  const body = await response.json().catch(() => null);
+  return typeof body?.detail === "string"
+    ? body.detail
+    : `Chat request failed (${response.status}).`;
+}
+
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
@@ -179,7 +187,7 @@ export async function sendChat(
       );
     }
     throw new ApiError(
-      `Chat request failed (${response.status}).`,
+      await failureText(response),
       "http",
       response.status,
     );
@@ -226,7 +234,7 @@ export async function sendChatStream(
       );
     }
     throw new ApiError(
-      `Chat request failed (${response.status}).`,
+      await failureText(response),
       "http",
       response.status,
     );
