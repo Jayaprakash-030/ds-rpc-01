@@ -157,7 +157,7 @@ def describe_checks(title, df):
 
     lines = []
     for row in df[df["result"] != "right"].fillna("").to_dict("records"):
-        names = ("kind", "problem", "full_question", "reasoning", "answer", "sql", "error")
+        names = ("kind", "problem", "full_question", "answer", "sql", "error")
         details = [f"{name.replace('_', ' ')}: {one_line(row[name])}" for name in names if row.get(name)]
         lines.append(f"- **{row['result']}**, {one_line(row['question'])} ({'; '.join(details)})")
     return {title: summary}, lines

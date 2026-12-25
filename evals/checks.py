@@ -74,14 +74,13 @@ def send(chat_route, question, role, history=()):
 def check_router(rows):
     results = []
     for row in rows:
-        route, reasoning, error = "", "", ""
+        route, error = "", ""
         try:
-            decision = main.query_router.getroute(row["question"])
-            route, reasoning = decision["route"], decision.get("reasoning", "")
+            route = main.query_router.getroute(row["question"])["route"]
         except Exception as exc:
             error = str(exc)
         problems = [] if route == row["route"] else [f"went to {route}, not {row['route']}"]
-        results.append(outcome(row["kind"], row["question"], problems, error, route=route, reasoning=reasoning))
+        results.append(outcome(row["kind"], row["question"], problems, error, route=route))
     return results
 
 

@@ -37,6 +37,4 @@ Greetings, thanks, small talk, or questions unrelated to FinSolve documents or t
 - If the question is outside FinSolve knowledge entirely → chitchat
 
 ## Output format
-Return:
-- route: one of rag, hr_sql, chitchat
-- reasoning: a short explanation of why that route was chosen
+Return only the route: one of rag, hr_sql, chitchat
