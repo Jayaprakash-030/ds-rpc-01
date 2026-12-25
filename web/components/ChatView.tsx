@@ -128,6 +128,14 @@ export function ChatView({
         return;
       }
       setError(errorMessage(err));
+      if (err instanceof ApiError && err.status === 413) {
+        // Too long: put the text back so it can be shortened, and keep it out of the history
+        setInput(prompt);
+        setMessages((prev) =>
+          prev.filter((m) => m.id !== userMessage.id && m.id !== assistantId),
+        );
+        return;
+      }
       // Drop empty assistant bubble on hard failure
       setMessages((prev) =>
         prev.filter((m) => !(m.id === assistantId && !m.content)),
