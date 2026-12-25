@@ -1,6 +1,7 @@
 import type {
   ChatRequest,
   ChatResponse,
+  FeedbackRequest,
   LoginResponse,
   ProfileResponse,
 } from "./types";
@@ -190,7 +191,7 @@ export async function sendChat(
 export type ChatStreamHandlers = {
   onToken?: (content: string) => void;
   onSources?: (sources: string[]) => void;
-  onDone?: (role: string) => void;
+  onDone?: (role: string, feedbackToken?: string) => void;
 };
 
 /** Stream POST /chat/stream (SSE). Keeps non-streaming sendChat intact. */
@@ -274,7 +275,12 @@ export async function sendChatStream(
           data.sources.filter((s): s is string => typeof s === "string"),
         );
       } else if (eventName === "done") {
-        handlers.onDone?.(typeof data.role === "string" ? data.role : "");
+        handlers.onDone?.(
+          typeof data.role === "string" ? data.role : "",
+          typeof data.feedback_token === "string"
+            ? data.feedback_token
+            : undefined,
+        );
       } else if (eventName === "error") {
         const detail =
           typeof data.detail === "string"
@@ -283,6 +289,36 @@ export async function sendChatStream(
         throw new ApiError(detail, "http");
       }
     }
+  }
+}
+
+/** Save a thumbs up or down. Sending again for the same answer replaces the rating. */
+export async function sendFeedback(
+  accessToken: string,
+  body: FeedbackRequest,
+): Promise<void> {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/feedback`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (response.status === 401) {
+    throw new ApiError(
+      "Session expired. Please log in again.",
+      "auth",
+      response.status,
+    );
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      "Couldn't save your rating. Please try again.",
+      "http",
+      response.status,
+    );
   }
 }
 
