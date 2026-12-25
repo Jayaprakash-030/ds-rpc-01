@@ -54,7 +54,7 @@ PARTS = {
     "follow-ups": ("Follow-ups", 4, 'Do questions like "And who is her manager?" work after earlier messages?'),
     "access": ("Access", 0, "Can each role reach only what it may read? Anything below 100% needs a fix."),
     "judge": ("Judge check", 0, "Can the AI judge tell good answers from bad ones? Misses here mean the document scores are less reliable."),
-    "documents": ("Documents", 12, "An AI judge scores each answer from 0 to 1. Higher is better."),
+    "documents": ("Documents", 17, "An AI judge scores each answer from 0 to 1. Higher is better."),
 }
 JUDGE_CHECK_CALLS = 14  # its 11 cases are in checks.py, not in the dataset
 
