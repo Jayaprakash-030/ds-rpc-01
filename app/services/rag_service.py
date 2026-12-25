@@ -92,7 +92,7 @@ Rules:
             elif turn['role'] in ("assistant", "ai"):
                 messages.append(AIMessage(content=turn['content']))
         messages.append(HumanMessage(content=query))
-        response = self.llm.invoke(messages)
+        response = self.llm.invoke(messages, config={"run_name": "Rewrite"})
         standalone = response.content.strip()
         return standalone
 
@@ -175,10 +175,13 @@ Rules:
         question_answer_chain = create_stuff_documents_chain(self.llm, prompt)
 
         t0 = time.time()
-        docs = retriever.invoke(search_query)
+        docs = retriever.invoke(search_query, config={"run_name": "Search"})
         t1 = time.time()
 
-        result = question_answer_chain.invoke({"input": query, "context": docs, "chat_history": chat_history})
+        result = question_answer_chain.invoke(
+            {"input": query, "context": docs, "chat_history": chat_history},
+            config={"run_name": "Answer"},
+        )
         t2 = time.time()
         answer = result.get("answer") if isinstance(result, dict) else result
         answer_text = str(answer) if answer is not None else ""
@@ -251,7 +254,7 @@ Rules:
             ("human", "{input}"),
         ])
         question_answer_chain = create_stuff_documents_chain(self.llm, prompt)
-        docs = retriever.invoke(search_query)
+        docs = retriever.invoke(search_query, config={"run_name": "Search"})
         sources = list(
             dict.fromkeys(doc.metadata.get("source") for doc in docs if doc.metadata.get("source"))
         )
@@ -259,7 +262,8 @@ Rules:
 
         prev = ""
         for chunk in question_answer_chain.stream(
-            {"input": query, "context": docs, "chat_history": chat_history}
+            {"input": query, "context": docs, "chat_history": chat_history},
+            config={"run_name": "Answer"},
         ):
             piece = chunk.get("answer") if isinstance(chunk, dict) else chunk
             if not piece:

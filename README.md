@@ -51,6 +51,7 @@ Optional / frontend-related:
 - `NEXT_PUBLIC_API_URL=http://localhost:8000` — URL the **browser** uses to reach the API (not a Docker-internal hostname)
 - `JWT_ALGORITHM=HS256`
 - `ACCESS_TOKEN_EXPIRE_MINUTES=30`
+- `LANGFUSE_*` — see [Tracing](#tracing)
 
 ### 3) Ingest docs (build the vector DB)
 ```bash
@@ -98,6 +99,15 @@ To add a test, add a row to the dataset. This one is a complete test:
 | hr | How many people work in QA? | 7 | quick |
 
 The top of `run_evals.py` explains every column.
+
+## Tracing
+Each chat question can be saved to [Langfuse](https://langfuse.com) as a trace: the rewrite, the router's choice, the passages or SQL rows it found, and the answer, with time, tokens and cost. To turn it on, add your project's keys to `.env` and restart the backend:
+```bash
+LANGFUSE_PUBLIC_KEY=pk-lf-...
+LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_BASE_URL=https://us.cloud.langfuse.com   # or https://cloud.langfuse.com for an EU account
+```
+Without the keys, nothing is saved. Evals are never traced. The code is in `app/utils/tracing.py`.
 
 ## API endpoints
 - `POST /login` — exchange Basic credentials for a JWT

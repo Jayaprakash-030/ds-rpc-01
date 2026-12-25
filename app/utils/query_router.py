@@ -31,7 +31,7 @@ class QueryRouter:
             ("human", "{query}")
         ])
         chain = router_prompt | router_model
-        result = chain.invoke({"query":query})
+        result = chain.invoke({"query":query}, config={"run_name": "Router"})
         return result
 
 if __name__=="__main__":
