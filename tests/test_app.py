@@ -10,6 +10,7 @@ import math
 import os
 import tempfile
 import zlib
+from unittest.mock import MagicMock
 
 import duckdb
 import httpx
@@ -56,6 +57,7 @@ run_ingestion(config, config.min_chunk_size, config.max_chunk_size, os.environ["
 # This starts the app. The evals already know how to ask it questions as any role.
 from evals import checks
 from evals.checks import main
+from app.utils import tracing
 
 # If a login check breaks, the question it lets through must still not reach OpenAI
 checks.replace_ai_calls()
@@ -179,3 +181,68 @@ def test_each_role_reaches_only_its_own_data():
     """The access check of the evals: every role asks about every folder and the HR table, on both chat routes."""
     results = checks.check_access()
     assert [f"{r['question']}: {r['problem'] or r['error']}" for r in results if r["result"] != "right"] == []
+
+
+# --- Ratings ---
+
+
+def ask(chat_route, user):
+    """Ask as this user and return the login header and the feedback token that came with the answer."""
+    headers = {"Authorization": f"Bearer {auth.create_access_token(user, 'marketing')}"}
+    response = call("POST", chat_route, headers=headers, json={"message": "What is the leave policy?"})
+    assert response.status_code == 200
+    # The stream's last event is "done"
+    text = response.text if chat_route == "/chat" else response.text.strip().split("data: ")[-1]
+    return headers, json.loads(text).get("feedback_token")
+
+
+def rate(headers, token, helpful, comment=""):
+    body = {"feedback_token": token, "helpful": helpful, "comment": comment}
+    return call("POST", "/feedback", headers=headers, json=body).status_code
+
+
+@pytest.fixture
+def langfuse(monkeypatch):
+    """Stand-in for Langfuse that gives every question the trace id "trace-1"."""
+    fake = MagicMock()
+    fake.start_as_current_observation.return_value.__enter__.return_value.trace_id = "trace-1"
+    monkeypatch.setattr(tracing, "_langfuse", fake)
+    monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": "rag"})
+    return fake
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_rating_is_saved_on_the_trace_of_its_question(langfuse, chat_route):
+    headers, token = ask(chat_route, "Tony")
+    assert rate(headers, token, helpful=True) == 200
+    assert rate(headers, token, helpful=False, comment=" Wrong quarter ") == 200
+
+    first, second = [saved.kwargs for saved in langfuse.create_score.call_args_list]
+    assert (first["trace_id"], first["value"], first["comment"]) == ("trace-1", 1, "")
+    assert (second["trace_id"], second["value"], second["comment"]) == ("trace-1", 0, "Wrong quarter")
+    # Langfuse needs these three to be the same to replace a rating
+    for field in ("name", "score_id", "timestamp"):
+        assert first[field] == second[field]
+
+
+def test_only_the_person_who_asked_can_rate(langfuse):
+    tony, token = ask("/chat", "Tony")
+    natasha, _ = ask("/chat", "Natasha")
+    login_token = tony["Authorization"].removeprefix("Bearer ")
+    made_up = jwt.encode({"sub": "Tony", "trace_id": "trace-2", "iat": 0}, "another-key")
+
+    assert rate(natasha, token, helpful=False) == 403
+    assert rate({}, token, helpful=False) == 401
+    assert rate(tony, made_up, helpful=False) == 403
+    assert rate(tony, login_token, helpful=False) == 403
+    # And a feedback token is no login
+    assert call("GET", "/test", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    langfuse.create_score.assert_not_called()
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_no_ratings_without_tracing(monkeypatch, chat_route):
+    monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": "rag"})
+    headers, token = ask(chat_route, "Tony")
+    assert token is None
+    assert rate(headers, auth.create_feedback_token("Tony", "trace-1"), helpful=True) == 503
