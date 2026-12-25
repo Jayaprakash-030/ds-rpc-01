@@ -7,10 +7,8 @@ python-dotenv==1.0.1
 langchain==0.1.13
 langchain-core==0.1.53
 langchain-openai==0.1.7
-langchain-chroma==0.1.0        
 
 # --- Database & Document Processing ---
-chromadb==0.4.24               
 psycopg[binary]==3.3.11
 pypdf==4.1.0                  
 
@@ -30,8 +28,6 @@ passlib[bcrypt]==1.7.4
 bcrypt==4.0.1
 python-jose[cryptography]==3.3.0
 slowapi==0.1.9
-
-duckdb>=1.0.0
 
 # Tracing
 langfuse==4.18.0
