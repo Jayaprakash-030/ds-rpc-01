@@ -7,3 +7,6 @@ requires-python = ">=3.10"
 dependencies = [
     "fastapi[standard]>=0.115.12",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

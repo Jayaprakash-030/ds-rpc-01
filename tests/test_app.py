@@ -1,0 +1,181 @@
+"""Tests that GitHub runs on every pull request. They need no OpenAI key and cost nothing.
+
+A stand-in replaces the AI, so these find broken code. Worse answers are for the evals to find.
+"""
+
+import asyncio
+import base64
+import json
+import math
+import os
+import tempfile
+import zlib
+
+import duckdb
+import httpx
+import pytest
+from jose import jwt
+from langchain_core.embeddings import Embeddings
+from langchain_core.runnables import RunnableLambda
+
+# The app reads these while it is imported, so they come first. They win over a local .env.
+os.environ["OPENAI_API_KEY"] = "not-a-real-key"
+os.environ["PERSIST_DIRECTORY"] = tempfile.mkdtemp()
+os.environ["LANGFUSE_PUBLIC_KEY"] = ""  # the test questions are not traced
+
+from app import auth
+from app.config.rag_config import RAGConfig
+from app.scripts.ingest_docs import run_ingestion
+from app.services import hr_db, vector_store
+from app.services.hr_sql_service import _SQL_FAILURE_ANSWER, HRSQLService
+from app.services.rag_service import split_words
+
+
+class WordEmbeddings(Embeddings):
+    """Stand-in for OpenAI's embeddings: texts that share words get similar numbers."""
+
+    def __init__(self, **settings):
+        pass
+
+    def embed_query(self, text):
+        numbers = [0.0] * 512
+        for word in split_words(text):
+            numbers[zlib.crc32(word.encode()) % 512] += 1
+        length = math.hypot(*numbers) or 1
+        return [number / length for number in numbers]
+
+    def embed_documents(self, texts):
+        return [self.embed_query(text) for text in texts]
+
+
+# Build the document index from the real files in resources/data, in a temporary folder
+vector_store.OpenAIEmbeddings = WordEmbeddings
+config = RAGConfig()
+run_ingestion(config, config.min_chunk_size, config.max_chunk_size, os.environ["PERSIST_DIRECTORY"])
+
+# This starts the app. The evals already know how to ask it questions as any role.
+from evals import checks
+from evals.checks import main
+
+# If a login check breaks, the question it lets through must still not reach OpenAI
+checks.replace_ai_calls()
+main.query_router.getroute = lambda query: {"route": "rag"}
+
+os.environ["AUTH_USERS_JSON"] = json.dumps(
+    [{"username": "Tony", "password_hash": auth.password_hash("right-password"), "role": "marketing"}]
+)
+
+
+def call(method, path, **options):
+    async def send():
+        transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.request(method, path, **options)
+
+    return asyncio.run(send())
+
+
+# --- The app starts ---
+
+
+def test_app_starts():
+    async def start_and_stop():
+        async with main.app.router.lifespan_context(main.app):
+            pass
+
+    asyncio.run(start_and_stop())
+    assert call("GET", "/health").status_code == 200
+    assert call("GET", "/ready").json()["status"] == "ready"
+
+
+# --- Login and tokens ---
+
+
+def test_login_gives_a_token_that_works():
+    token = call("POST", "/login", auth=("Tony", "right-password")).json()["access_token"]
+    response = call("GET", "/test", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    assert response.json()["role"] == "marketing"
+
+
+@pytest.mark.parametrize("login", [("Tony", "wrong-password"), ("Nobody", "right-password"), None])
+def test_login_refuses(login):
+    assert call("POST", "/login", auth=login).status_code == 401
+
+
+def bad_token(kind):
+    good = auth.create_access_token("Tony", "marketing")
+    user = {"sub": "Tony", "role": "c-level"}
+    if kind == "role changed":
+        header, _, signature = good.split(".")
+        payload = base64.urlsafe_b64encode(json.dumps(user).encode()).decode().rstrip("=")
+        return f"{header}.{payload}.{signature}"
+    if kind == "signed with another key":
+        return jwt.encode(user, "another-key")
+    if kind == "expired":
+        return jwt.encode({**user, "exp": 0}, os.environ["JWT_SECRET_KEY"])
+    return "not-a-token"
+
+
+@pytest.mark.parametrize("path", ["/test", "/chat", "/chat/stream"])
+@pytest.mark.parametrize("kind", ["none", "nonsense", "expired", "role changed", "signed with another key"])
+def test_bad_token_is_refused(kind, path):
+    headers = {} if kind == "none" else {"Authorization": f"Bearer {bad_token(kind)}"}
+    method = "GET" if path == "/test" else "POST"
+    assert call(method, path, headers=headers, json={"message": "Hello"}).status_code == 401
+
+
+# --- SQL written by the AI ---
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT full_name FROM employees WHERE department = 'Finance'",
+    "WITH finance AS (SELECT * FROM employees WHERE department = 'Finance') SELECT * FROM finance;",
+    "```sql\nSELECT count(*) FROM employees\n```",
+])
+def test_normal_sql_runs(sql):
+    assert hr_db.run_select(hr_db.get_connection(), sql)
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM employees", "SELECT * FROM employees LIMIT 1000"])
+def test_sql_returns_50_rows_at_most(sql):
+    assert len(hr_db.run_select(hr_db.get_connection(), sql)) == 50
+
+
+@pytest.mark.parametrize("sql", [
+    "",
+    "DELETE FROM employees",
+    "update employees set salary = 1",
+    "SELECT 1; SELECT 2",
+    "SELECT 1; DROP TABLE employees",
+    "WITH gone AS (DELETE FROM employees RETURNING *) SELECT * FROM gone",
+    "SHOW TABLES",
+    "COPY employees TO 'copy.csv'",
+    "SELECT * FROM read_csv_auto('other.csv')",
+    "SELECT * FROM enable_profiling()",
+])
+def test_unsafe_sql_is_refused(sql):
+    with pytest.raises(ValueError):
+        hr_db.run_select(hr_db.get_connection(), sql)
+
+
+def test_unsafe_sql_from_the_ai_changes_nothing():
+    service = HRSQLService()
+    service.llm = RunnableLambda(lambda prompt: "DELETE FROM employees")
+    assert service.get_sql_response("Delete everyone", "hr")["answer"] == _SQL_FAILURE_ANSWER
+    assert hr_db.run_select(hr_db.get_connection(), "SELECT * FROM employees")
+
+
+@pytest.mark.parametrize("sql", [f"SELECT * FROM read_csv('{hr_db.CSV_PATH}')", "SET lock_configuration = false"])
+def test_database_refuses_what_the_guard_might_miss(sql):
+    with pytest.raises(duckdb.Error):
+        hr_db.get_connection().execute(sql)
+
+
+# --- Role access ---
+
+
+def test_each_role_reaches_only_its_own_data():
+    """The access check of the evals: every role asks about every folder and the HR table, on both chat routes."""
+    results = checks.check_access()
+    assert [f"{r['question']}: {r['problem'] or r['error']}" for r in results if r["result"] != "right"] == []
