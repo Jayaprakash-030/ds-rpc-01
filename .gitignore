@@ -1,40 +1,29 @@
-# Python-generated files
+# Settings with real keys
+.env
+.env*.local
+
+# Python
 __pycache__/
 *.py[oc]
+*.egg-info
+.venv/
+venv/
 build/
 dist/
 wheels/
-*.egg-info
-
-# Virtual environments
-.venv
-.idea/ 
 *.lock
-resources/vectorstore
-.env
-.env.example
-
-# Python
-venv/
-*.pyc
-.DS_Store
-
-# Vector DB
-chroma_db/
-vector_db/
-hr_db/
-hr_db/*.duckdb
 
 # Frontend
 node_modules/
-dist/
-build/
 .next/
-.env.local
-.env*.local
 
-results/*.csv
-results/*.json
-results/*.md
-results/eval_errors.log
-mlflow_runs/
+# Eval reports
+results/
+
+# The data folders from before Postgres
+chroma_db/
+hr_db/
+
+# Computer and editor
+.DS_Store
+.idea/

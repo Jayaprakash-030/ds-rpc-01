@@ -1,36 +1,26 @@
-# --- Core Frameworks ---
+# What the app needs to run, on Python 3.10. The evals and tests need requirements-evals.txt
+
+# --- Web framework ---
 fastapi==0.110.0
 uvicorn[standard]==0.27.1
 python-dotenv==1.0.1
-
-# --- LangChain & OpenAI Ecosystem ---
-langchain==0.1.13
-langchain-core==0.1.53
-langchain-openai==0.1.7
-langchain-chroma==0.1.0        
-
-# --- Database & Document Processing ---
-chromadb==0.4.24               
-pypdf==4.1.0                  
-
-# Basic installation for markdown and text
-unstructured
-markdown
-
-# Eval Packages
-ragas>=0.1.7         
-datasets             
-pyarrow<21           # the newest versions need NumPy 2, which LangChain 0.1 does not support
-langchain-community
-rank_bm25
-
-bcrypt==4.0.1
-passlib[bcrypt]==1.7.4
-bcrypt==4.0.1
-python-jose[cryptography]==3.3.0
 slowapi==0.1.9
 
-duckdb>=1.0.0
+# --- LangChain and OpenAI ---
+langchain==0.1.13
+langchain-core==0.1.53
+langchain-community==0.0.38
+langchain-openai==0.1.7
+rank-bm25==0.2.2
 
-# Tracing
+# --- Database ---
+psycopg[binary]==3.3.11
+certifi==2026.11.20
+
+# --- Login ---
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+python-jose[cryptography]==3.5.0
+
+# --- Tracing ---
 langfuse==4.18.0

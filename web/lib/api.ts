@@ -1,6 +1,7 @@
 import type {
   ChatRequest,
   ChatResponse,
+  DemoResponse,
   FeedbackRequest,
   LoginResponse,
   ProfileResponse,
@@ -45,6 +46,14 @@ async function parseJson<T>(response: Response): Promise<T> {
   } catch {
     throw new ApiError("Unexpected response from server.", "parse", response.status);
   }
+}
+
+/** The API's own explanation, like "The limit is 4,000.", if it sent one. */
+async function failureText(response: Response): Promise<string> {
+  const body = await response.json().catch(() => null);
+  return typeof body?.detail === "string"
+    ? body.detail
+    : `Chat request failed (${response.status}).`;
 }
 
 async function fetchWithTimeout(
@@ -124,6 +133,31 @@ export async function login(
   return data;
 }
 
+/** Which roles can be tried without a password. */
+export async function fetchDemoRoles(): Promise<string[]> {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/demo`, {
+    method: "GET",
+  });
+  if (!response.ok) return [];
+  return (await parseJson<DemoResponse>(response)).roles;
+}
+
+export async function demoLogin(role: string): Promise<LoginResponse> {
+  const response = await fetchWithTimeout(`${getApiBaseUrl()}/demo/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role }),
+  });
+  if (!response.ok) {
+    throw new ApiError(
+      "The demo couldn't start. Please try again in a minute.",
+      "http",
+      response.status,
+    );
+  }
+  return parseJson<LoginResponse>(response);
+}
+
 export async function fetchProfile(
   accessToken: string,
   signal?: AbortSignal,
@@ -179,7 +213,7 @@ export async function sendChat(
       );
     }
     throw new ApiError(
-      `Chat request failed (${response.status}).`,
+      await failureText(response),
       "http",
       response.status,
     );
@@ -226,7 +260,7 @@ export async function sendChatStream(
       );
     }
     throw new ApiError(
-      `Chat request failed (${response.status}).`,
+      await failureText(response),
       "http",
       response.status,
     );

@@ -1,5 +1,7 @@
 import json
+import logging
 import os
+import secrets
 from contextlib import asynccontextmanager
 from typing import List
 from pathlib import Path
@@ -28,9 +30,19 @@ from app.auth import (
     read_feedback_token,
 )
 from app.config.rag_config import RAGConfig
+from app.services.database import count_question, count_rows
 from app.services.rag_service import RAGService
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_CORS_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
+
+# How many questions all users together may ask in a day. Empty means no limit, and 0 pauses the chat.
+DAILY_QUESTION_LIMIT = int(os.getenv("DAILY_QUESTION_LIMIT") or -1)
+
+# "Try as HR" and "Try as engineer" on the login page, without a password
+DEMO_LOGIN = os.getenv("DEMO_LOGIN", "").lower() == "true"
+DEMO_ROLES = ("hr", "engineering")
 
 def rate_limit_key(request:Request):
     auth = request.headers.get("Authorization", "")
@@ -57,7 +69,7 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Browser CORS for the Next.js app (web/). Comma-separated origins via CORS_ORIGINS.
 cors_origins = [
-    origin.strip()
+    origin.strip().rstrip("/")
     for origin in os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",")
     if origin.strip()
 ]
@@ -123,6 +135,30 @@ def login(request:Request, user=Depends(authenticate)):
         "token_type": "bearer"
     }
 
+class DemoLoginRequest(BaseModel):
+    role: str
+
+
+@app.get("/demo")
+def demo():
+    """The roles that can be tried without a password. The web app shows a button for each."""
+    return {"roles": DEMO_ROLES if DEMO_LOGIN else []}
+
+
+@app.post("/demo/login")
+@limiter.limit("10/minute")
+def demo_login(request: Request, demo_user: DemoLoginRequest):
+    if not DEMO_LOGIN or demo_user.role not in DEMO_ROLES:
+        raise HTTPException(status_code=403, detail="This role can't be tried without a password.")
+    # Every visitor gets a name of their own, so nobody can rate someone else's answers
+    username = f"demo-{secrets.token_hex(8)}"
+    return {
+        "access_token": create_access_token(username, demo_user.role),
+        "token_type": "bearer",
+        "role": demo_user.role,
+    }
+
+
 @app.get("/health")
 def health():
     return {"status":"ok"}
@@ -133,24 +169,13 @@ def ready():
         raise HTTPException(status_code=503, detail="OPENAI API KEY is not set")
 
     try:
-        db_dir = Path(rag_service.vm.persist_directory)
-        if not db_dir.is_dir():
-            raise HTTPException(status_code=503, detail=f"persist directory missing: {db_dir}")
-        ids = rag_service.vectorstore.get(include=[])["ids"]
-        if not ids:
-            raise HTTPException(status_code=503, detail="vector store is empty")
-        return {
-            "status": "ready",
-            "persist_directory": str(db_dir),
-            "chunk_count": len(ids),
-        }
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=f"vector store not ready: {exc}",
-        ) from exc
+        passages, employees = count_rows()
+    except Exception:
+        logger.exception("The database isn't ready")
+        raise HTTPException(status_code=503, detail="The database can't be reached, or it has no tables yet")
+    if not passages or not employees:
+        raise HTTPException(status_code=503, detail="The database is empty")
+    return {"status": "ready", "chunk_count": passages, "employee_count": employees}
 
 # Protected test endpoint
 @app.get("/test")
@@ -173,6 +198,22 @@ def choose_route(message: ChatRequest) -> tuple[str, str]:
     return question, query_router.getroute(query=question)["route"]
 
 
+def check_daily_limit():
+    """Count the question, or refuse it before any AI call once today's limit is reached."""
+    if DAILY_QUESTION_LIMIT < 0:
+        return
+    try:
+        counted = count_question(DAILY_QUESTION_LIMIT)
+    except Exception:
+        logger.exception("Question failed")
+        raise HTTPException(status_code=503, detail="Chat service temporarily unavailable. Please try again.")
+    if not counted:
+        raise HTTPException(
+            status_code=429,
+            detail="All questions for today have been used. The chat opens again at midnight UTC.",
+        )
+
+
 # Protected production chat endpoint
 @app.post("/chat")
 @limiter.limit("20/minute")
@@ -185,6 +226,7 @@ def query(
     if not message.message or not message.message.strip():
         raise HTTPException(status_code=400, detail="message must not be empty")
 
+    check_daily_limit()
     trace = ChatTrace(message.message, user["role"])
     response = trace.run(answer_question, message, user)
     trace.finish(response["answer"])
@@ -211,6 +253,7 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
         except HTTPException:
             raise
         except Exception:
+            logger.exception("Question failed")
             raise HTTPException(status_code=503,
                 detail="Chat service temporarily unavailable. Please try again.")
 
@@ -231,6 +274,7 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
         except HTTPException:
             raise
         except Exception:
+            logger.exception("Question failed")
             raise HTTPException(status_code=503,
             detail="Chat service is temporarily unavailable. Please try again")
         return {
@@ -243,6 +287,7 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
         try:
             result = chitchat_service.get_response(question)
         except Exception:
+            logger.exception("Question failed")
             raise HTTPException(
                 status_code=503,
                 detail="Chat service temporarily unavailable. Please try again.",
@@ -268,10 +313,12 @@ def query_stream(
     if not message.message or not message.message.strip():
         raise HTTPException(status_code=400, detail="message must not be empty")
 
+    check_daily_limit()
     trace = ChatTrace(message.message, user["role"])
     try:
         question, route = trace.run(choose_route, message)
     except Exception:
+        logger.exception("Question failed")
         raise HTTPException(
             status_code=503,
             detail="Chat service temporarily unavailable. Please try again.",
@@ -309,6 +356,8 @@ def query_stream(
         except PermissionError as exc:
             yield _sse("error", {"detail": str(exc)})
         except Exception:
+            # The answer has already started, so only the log can tell that it broke off
+            logger.exception("Question failed")
             yield _sse(
                 "error",
                 {"detail": "Chat service temporarily unavailable. Please try again."},

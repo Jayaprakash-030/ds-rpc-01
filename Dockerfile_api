@@ -1,6 +1,9 @@
 # Use a lightweight Python image
 FROM python:3.10-slim
 
+# On AWS Lambda, this passes each request on to the server below. Anywhere else it does nothing.
+COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:1.1.0 /lambda-adapter /opt/extensions/lambda-adapter
+
 # Set the working directory inside the container
 WORKDIR /app
 
@@ -10,15 +13,14 @@ COPY requirements.txt .
 # Install dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Keep the file that OpenAI's token counter needs, so a new copy of the app doesn't have to download it
+ENV TIKTOKEN_CACHE_DIR=/app/tiktoken
+RUN python -c "import tiktoken; tiktoken.encoding_for_model('text-embedding-3-small')"
+
 # Copy the rest of your backend code
 COPY ./app ./app
-COPY ./resources ./resources
 
-# Copy the canonical production database.
-COPY ./chroma_db ./chroma_db
-ENV PERSIST_DIRECTORY=/app/chroma_db
-
-# Expose the port Cloud Run expects
+# The port the server listens on, unless PORT says otherwise
 EXPOSE 8080
 
 # Start the server, binding to 0.0.0.0 so it's accessible externally
