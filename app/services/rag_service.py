@@ -6,11 +6,10 @@ from langchain_openai import ChatOpenAI
 from langchain.chains.combine_documents import create_stuff_documents_chain
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
-from langchain_core.documents import Document
 from langchain_community.retrievers import BM25Retriever
 from langchain.retrievers import EnsembleRetriever
 from app.config.rag_config import RAGConfig
-from app.services.vector_store import VectorStoreManager
+from app.services.vector_store import PassageRetriever, PassageStore
 
 from pathlib import Path
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "finsolve_system.md"
@@ -22,18 +21,21 @@ COMMON_WORDS = set(
     "that the their there this to was we were what when where which who why with you".split()
 )
 
+# The documents write Q1. A question may say "first quarter".
+QUARTERS = {"first": "q1", "1st": "q1", "second": "q2", "2nd": "q2", "third": "q3", "3rd": "q3", "fourth": "q4", "4th": "q4"}
+
 
 def split_words(text: str) -> List[str]:
     """Words for keyword search, so "**PostgreSQL**:" matches "PostgreSQL". Decimals like 11.36 stay whole."""
-    words = re.findall(r"\w+(?:[.,]\d+)*", text.lower())
+    text = re.sub(rf"\b({'|'.join(QUARTERS)})[ -]quarter\b", lambda match: QUARTERS[match[1]], text.lower())
+    words = re.findall(r"\w+(?:[.,]\d+)*", text)
     return [word for word in words if word not in COMMON_WORDS]
 
 
 class RAGService:
     def __init__(self, config: Optional[RAGConfig] = None):
         self.config = config or RAGConfig()
-        self.vm = VectorStoreManager()
-        self.vectorstore = self.vm.create_or_get_vectorstore()
+        self.passages = PassageStore(self.config)
         self.system_prompt_template = PROMPT_PATH.read_text(encoding="utf-8")
         self.llm = ChatOpenAI(
             model=self.config.llm_model,
@@ -126,35 +128,7 @@ Rules:
         else:
             history=[]
 
-        k = self.config.top_k
-        if user_role.lower() == "c-level":
-            search_kwargs = {"k": k}
-        else:
-            search_kwargs = {
-                "k": k,
-                "filter": {"role": {"$in": [user_role.lower(), "general"]}}
-            }
-
-        vector_retriever = self.vectorstore.as_retriever(search_kwargs=search_kwargs)
-        allowed_roles = None
-        if user_role.lower() != "c-level":
-            allowed_roles = [user_role.lower(), "general"]
-        bm25_retriever = self._build_bm25_retriever(
-            self.vectorstore,
-            k,
-            allowed_roles,
-        )
-        if bm25_retriever is None:
-            retriever = vector_retriever
-        else:
-            retriever = EnsembleRetriever(
-                retrievers=[vector_retriever, bm25_retriever],
-                weights=[
-                    1 - self.config.hybrid_weight,
-                    self.config.hybrid_weight,
-                ],
-            )
-
+        retriever = self._build_retriever(user_role)
         style = (self.config.response_style or "default").lower()
         chat_history=self._format_chat_history(history)
         concise_instruction = (
@@ -211,35 +185,7 @@ Rules:
         else:
             history = []
 
-        k = self.config.top_k
-        if user_role.lower() == "c-level":
-            search_kwargs = {"k": k}
-        else:
-            search_kwargs = {
-                "k": k,
-                "filter": {"role": {"$in": [user_role.lower(), "general"]}},
-            }
-
-        vector_retriever = self.vectorstore.as_retriever(search_kwargs=search_kwargs)
-        allowed_roles = None
-        if user_role.lower() != "c-level":
-            allowed_roles = [user_role.lower(), "general"]
-        bm25_retriever = self._build_bm25_retriever(
-            self.vectorstore,
-            k,
-            allowed_roles,
-        )
-        if bm25_retriever is None:
-            retriever = vector_retriever
-        else:
-            retriever = EnsembleRetriever(
-                retrievers=[vector_retriever, bm25_retriever],
-                weights=[
-                    1 - self.config.hybrid_weight,
-                    self.config.hybrid_weight,
-                ],
-            )
-
+        retriever = self._build_retriever(user_role)
         style = (self.config.response_style or "default").lower()
         chat_history = self._format_chat_history(history)
         concise_instruction = (
@@ -279,26 +225,20 @@ Rules:
             if delta:
                 yield ("token", delta)
 
+    def _build_retriever(self, user_role):
+        """Search by meaning and by keyword together, only in the passages this role may read."""
+        k = self.config.top_k
+        role = user_role.lower()
+        roles = None if role == "c-level" else [role, "general"]
 
-    def _build_bm25_retriever(self, vectorstore, k: int, allowed_roles: Optional[List[str]] = None):
-        try:
-            store = vectorstore.get(include=["documents", "metadatas"])
-        except Exception:
-            return None
+        by_meaning = PassageRetriever(store=self.passages, k=k, roles=roles)
+        passages = self.passages.all(roles)
+        if not passages:
+            return by_meaning
 
-        documents = []
-        for content, metadata in zip(store.get("documents", []), store.get("metadatas", [])):
-            # Apply role-based filtering for BM25 as well, so that
-            # non c-level users only see their department + general docs.
-            if allowed_roles is not None:
-                role = (metadata or {}).get("role")
-                if role not in allowed_roles:
-                    continue
-            documents.append(Document(page_content=content, metadata=metadata))
-
-        if not documents:
-            return None
-
-        bm25_retriever = BM25Retriever.from_documents(documents, preprocess_func=split_words)
-        bm25_retriever.k = k
-        return bm25_retriever
+        by_keyword = BM25Retriever.from_documents(passages, preprocess_func=split_words)
+        by_keyword.k = k
+        return EnsembleRetriever(
+            retrievers=[by_meaning, by_keyword],
+            weights=[1 - self.config.hybrid_weight, self.config.hybrid_weight],
+        )

@@ -54,7 +54,7 @@ PARTS = {
     "follow-ups": ("Follow-ups", 4, 'Do questions like "And who is her manager?" work after earlier messages?'),
     "access": ("Access", 0, "Can each role reach only what it may read? Anything below 100% needs a fix."),
     "judge": ("Judge check", 0, "Can the AI judge tell good answers from bad ones? Misses here mean the document scores are less reliable."),
-    "documents": ("Documents", 12, "An AI judge scores each answer from 0 to 1. Higher is better."),
+    "documents": ("Documents", 17, "An AI judge scores each answer from 0 to 1. Higher is better."),
 }
 JUDGE_CHECK_CALLS = 14  # its 11 cases are in checks.py, not in the dataset
 
@@ -157,7 +157,7 @@ def describe_checks(title, df):
 
     lines = []
     for row in df[df["result"] != "right"].fillna("").to_dict("records"):
-        names = ("kind", "problem", "full_question", "reasoning", "answer", "sql", "error")
+        names = ("kind", "problem", "full_question", "answer", "sql", "error")
         details = [f"{name.replace('_', ' ')}: {one_line(row[name])}" for name in names if row.get(name)]
         lines.append(f"- **{row['result']}**, {one_line(row['question'])} ({'; '.join(details)})")
     return {title: summary}, lines

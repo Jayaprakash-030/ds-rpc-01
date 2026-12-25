@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import argparse
 from pathlib import Path
@@ -12,7 +13,9 @@ if str(ROOT_DIR) not in sys.path:
 from app.config.rag_config import RAGConfig
 from langchain_community.document_loaders import DirectoryLoader, TextLoader, CSVLoader
 from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
-from app.services.vector_store import VectorStoreManager
+from app.services.database import connect, create_tables
+from app.services.hr_db import load_employees
+from app.services.vector_store import PassageStore
 
 def check_markdown_files(data_path):
     """Load markdown files while preserving header markers for splitting."""
@@ -49,7 +52,8 @@ def split_markdown_documents(docs):
     final_chunks = []
 
     for doc in docs:
-        content = doc.page_content
+        # The yearly reports underline their section titles instead of marking them with "##"
+        content = re.sub(r"^(\S.*)\n-{3,}$", r"## \1", doc.page_content, flags=re.MULTILINE)
         # Extract role from the folder name (e.g., resources/data/finance/file.md -> finance)
         role = doc.metadata["source"].split("/")[-2]
 
@@ -129,6 +133,19 @@ def merge_chunks_hierarchical(chunks, min_chunk_size: int, max_chunk_size: int):
 
     return merged
 
+def add_headings(chunk):
+    """Put the headings above a passage into its text, where the search and the AI can see them.
+
+    "### Cash Flow Analysis" is in the report once per quarter. Only the headings above it say which one.
+    """
+    lines = {line.strip() for line in chunk.page_content.splitlines()}
+    headings = [f"{'#' * level} {title}" for level in range(1, 5) if (title := _header_key(chunk, level))]
+    missing = [heading for heading in headings if heading not in lines]
+    if missing:
+        chunk.page_content = "\n".join(missing) + "\n\n" + chunk.page_content
+    return chunk
+
+
 def load_hr_csv(csv_path):
     """Load the single HR CSV file."""
     loader = CSVLoader(file_path=csv_path)
@@ -143,7 +160,7 @@ def load_hr_csv(csv_path):
     print(f"Loaded {len(docs)} HR CSV rows.")
     return docs
 
-def run_ingestion(config: RAGConfig, min_chunk_size: int = 1000, max_chunk_size: int = 1300, output_dir: str | None = None):
+def run_ingestion(config: RAGConfig, min_chunk_size: int = 1000, max_chunk_size: int = 1300):
     print(f"--- Ingesting with Min/Max Chunk Size: {min_chunk_size}/{max_chunk_size} ---")
     data_dir = ROOT_DIR / "resources" / "data"
     hr_csv_path = data_dir / "hr" / "hr_data.csv"
@@ -159,7 +176,7 @@ def run_ingestion(config: RAGConfig, min_chunk_size: int = 1000, max_chunk_size:
         chunk_size=max_chunk_size,
         chunk_overlap=config.chunk_overlap,
     )
-    final_markdown_chunks = text_splitter.split_documents(merged_chunks)
+    final_markdown_chunks = [add_headings(chunk) for chunk in text_splitter.split_documents(merged_chunks)]
     print(f"Total recursive chunks created: {len(final_markdown_chunks)}")
 
     # HR CSV pipeline
@@ -170,17 +187,15 @@ def run_ingestion(config: RAGConfig, min_chunk_size: int = 1000, max_chunk_size:
     all_chunks = final_markdown_chunks + hr_csv_chunks
     print(f"Total final chunks: {len(all_chunks)}")
 
-    # Production uses one canonical database unless an explicit output directory is provided.
-    if output_dir:
-        db_path = ROOT_DIR / output_dir
-    else:
-        db_path = ROOT_DIR / "chroma_db"
-    db_path.mkdir(parents=True, exist_ok=True)
+    store = PassageStore(config)
+    embeddings = store.embed(all_chunks)
 
-    vm = VectorStoreManager(config=config, persist_directory=str(db_path))
-    vm.create_or_get_vectorstore(all_chunks)
-    print(f"DB written to: {db_path}")
-    return str(db_path)
+    # One transaction: if anything fails, the database keeps what it had
+    with connect() as conn:
+        create_tables(conn)
+        store.replace_all(conn, all_chunks, embeddings)
+        load_employees(conn)
+    print(f"Saved {len(all_chunks)} passages and the employees table in Postgres")
 
 
 if __name__ == "__main__":
@@ -190,12 +205,6 @@ if __name__ == "__main__":
     parser.add_argument("--embedding_model", type=str, default=RAGConfig.embedding_model)
     parser.add_argument("--min_chunk_size", type=int, default=RAGConfig.min_chunk_size)
     parser.add_argument("--max_chunk_size", type=int, default=RAGConfig.max_chunk_size)
-    parser.add_argument(
-        "--output_dir",
-        type=str,
-        default=None,
-        help="Write DB here. Default: chroma_db",
-    )
     args = parser.parse_args()
 
     config = RAGConfig(chunk_size=args.chunk_size, chunk_overlap=args.chunk_overlap, embedding_model=args.embedding_model)
@@ -203,5 +212,4 @@ if __name__ == "__main__":
         config,
         min_chunk_size=args.min_chunk_size,
         max_chunk_size=args.max_chunk_size,
-        output_dir=args.output_dir,
     )

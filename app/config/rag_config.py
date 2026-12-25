@@ -19,7 +19,7 @@ class RAGConfig:
 
     chunk_size: int = 1100
     chunk_overlap: int = 100
-    top_k: int = 4
+    top_k: int = 8  # passages from each of the two searches, so the AI reads 8 to 16
     hybrid_weight: float = 0.4
     min_chunk_size: int = 700
     max_chunk_size: int = 1100
