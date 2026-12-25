@@ -201,6 +201,7 @@ def test_database_refuses_what_the_guard_might_miss(sql):
 @pytest.mark.parametrize("sql", [
     "SELECT salary FROM employees",
     "DELETE FROM passages",
+    "DELETE FROM daily_questions",
     "CREATE TABLE copied (id int)",
     "ALTER ROLE hr_reader PASSWORD 'changed'",
 ])
@@ -318,6 +319,51 @@ def test_no_ratings_without_tracing(monkeypatch, chat_route):
     headers, token = ask(chat_route, "Tony")
     assert token is None
     assert rate(headers, auth.create_feedback_token("Tony", "trace-1"), helpful=True) == 503
+
+
+# --- Daily limit ---
+
+
+@pytest.fixture
+def no_questions_yet():
+    with database.connect_owner() as conn:
+        conn.execute("DELETE FROM daily_questions")
+
+
+def test_daily_limit_holds_when_questions_arrive_together(no_questions_yet):
+    with ThreadPoolExecutor(16) as pool:
+        counted = list(pool.map(database.count_question, [20] * 60))
+    assert counted.count(True) == 20
+    assert not database.count_question(20)
+
+
+def test_daily_limit_starts_again_the_next_day(no_questions_yet):
+    assert database.count_question(1)
+    assert not database.count_question(1)
+    with database.connect_owner() as conn:
+        conn.execute("UPDATE daily_questions SET day = day - 1")
+    assert database.count_question(1)
+
+
+def test_daily_limit_of_0_pauses_the_chat(no_questions_yet):
+    assert not database.count_question(0)
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_question_over_the_daily_limit_never_reaches_the_ai(no_questions_yet, monkeypatch, chat_route):
+    router = MagicMock(return_value={"route": "rag"})
+    monkeypatch.setattr(main.query_router, "getroute", router)
+    monkeypatch.setattr(main, "DAILY_QUESTION_LIMIT", 1)
+
+    def ask_as(user):
+        headers = {"Authorization": f"Bearer {auth.create_access_token(user, 'marketing')}"}
+        return call("POST", chat_route, headers=headers, json={"message": "What is the leave policy?"})
+
+    assert ask_as("Tony").status_code == 200
+    refused = ask_as("Natasha")  # the limit is for everyone together
+    assert refused.status_code == 429
+    assert "for today" in refused.json()["detail"]
+    router.assert_called_once()
 
 
 # --- Failures ---

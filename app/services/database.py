@@ -3,7 +3,7 @@
 Postgres runs on its own, beside the app or at a provider like Neon. The settings and passwords come from .env.
 There are three logins:
 - the owner makes the tables and loads the data. Only the ingestion script and the tests use it.
-- chat_app is the app's own. It reads the passages.
+- chat_app is the app's own. It reads the passages and counts the questions of the day.
 - hr_reader runs the SQL written by the AI. It reads the employees table.
 """
 
@@ -48,6 +48,11 @@ CREATE TABLE IF NOT EXISTS employees (
     performance_rating integer,
     last_review_date   date
 );
+
+CREATE TABLE IF NOT EXISTS daily_questions (
+    day   date    PRIMARY KEY,
+    asked integer NOT NULL
+);
 """
 
 # What each login may do. Everything that isn't listed is refused.
@@ -55,6 +60,7 @@ LOGINS = {
     "chat_app": """
         GRANT SELECT ON passages TO chat_app;
         GRANT SELECT (employee_id) ON employees TO chat_app;  -- enough to count them for /ready
+        GRANT SELECT, INSERT, UPDATE ON daily_questions TO chat_app;
     """,
     "hr_reader": """
         ALTER ROLE hr_reader SET statement_timeout = '5s';
@@ -127,3 +133,21 @@ def count_rows():
             "SELECT (SELECT count(*) FROM passages), (SELECT count(*) FROM employees)"
         ).fetchone()
     return passages, employees
+
+
+def count_question(limit):
+    """Add one to today's questions. Returns False, and adds nothing, once the limit is reached.
+
+    It is one statement, so questions that arrive at the same moment are counted one after the other.
+    """
+    with connect() as conn:
+        counted = conn.execute(
+            """
+            INSERT INTO daily_questions AS today (day, asked)
+            SELECT (now() AT TIME ZONE 'UTC')::date, 1 WHERE %(limit)s > 0
+            ON CONFLICT (day) DO UPDATE SET asked = today.asked + 1 WHERE today.asked < %(limit)s
+            RETURNING asked
+            """,
+            {"limit": limit},
+        ).fetchone()
+    return counted is not None

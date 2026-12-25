@@ -29,12 +29,15 @@ from app.auth import (
     read_feedback_token,
 )
 from app.config.rag_config import RAGConfig
-from app.services.database import count_rows
+from app.services.database import count_question, count_rows
 from app.services.rag_service import RAGService
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_CORS_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
+
+# How many questions all users together may ask in a day. Empty means no limit, and 0 pauses the chat.
+DAILY_QUESTION_LIMIT = int(os.getenv("DAILY_QUESTION_LIMIT") or -1)
 
 def rate_limit_key(request:Request):
     auth = request.headers.get("Authorization", "")
@@ -166,6 +169,22 @@ def choose_route(message: ChatRequest) -> tuple[str, str]:
     return question, query_router.getroute(query=question)["route"]
 
 
+def check_daily_limit():
+    """Count the question, or refuse it before any AI call once today's limit is reached."""
+    if DAILY_QUESTION_LIMIT < 0:
+        return
+    try:
+        counted = count_question(DAILY_QUESTION_LIMIT)
+    except Exception:
+        logger.exception("Question failed")
+        raise HTTPException(status_code=503, detail="Chat service temporarily unavailable. Please try again.")
+    if not counted:
+        raise HTTPException(
+            status_code=429,
+            detail="All questions for today have been used. The chat opens again at midnight UTC.",
+        )
+
+
 # Protected production chat endpoint
 @app.post("/chat")
 @limiter.limit("20/minute")
@@ -178,6 +197,7 @@ def query(
     if not message.message or not message.message.strip():
         raise HTTPException(status_code=400, detail="message must not be empty")
 
+    check_daily_limit()
     trace = ChatTrace(message.message, user["role"])
     response = trace.run(answer_question, message, user)
     trace.finish(response["answer"])
@@ -264,6 +284,7 @@ def query_stream(
     if not message.message or not message.message.strip():
         raise HTTPException(status_code=400, detail="message must not be empty")
 
+    check_daily_limit()
     trace = ChatTrace(message.message, user["role"])
     try:
         question, route = trace.run(choose_route, message)
