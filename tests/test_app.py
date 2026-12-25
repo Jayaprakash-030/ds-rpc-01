@@ -9,6 +9,7 @@ import base64
 import json
 import math
 import os
+import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
@@ -239,6 +240,34 @@ def test_underlined_titles_count_as_headings():
 @pytest.mark.parametrize("words", ["first quarter", "1st quarter", "First-Quarter"])
 def test_quarters_in_words_match_the_short_form(words):
     assert split_words(f"revenue in the {words} of 2024") == split_words("revenue in Q1 of 2024")
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_embedding_starts_while_the_router_is_choosing(monkeypatch, chat_route):
+    started, embedded = threading.Event(), []
+
+    def embed(question):
+        started.set()
+        embedded.append(question)
+        return WordEmbeddings().embed_query(question)
+
+    def getroute(query):
+        assert started.wait(5), "the router had to finish first"
+        return {"route": "rag"}
+
+    main.rag_service.passages.start_embedding.cache_clear()
+    monkeypatch.setattr(main.rag_service.passages, "embeddings", MagicMock(embed_query=embed))
+    monkeypatch.setattr(main.query_router, "getroute", getroute)
+    ask(chat_route, "Tony")
+    assert embedded == ["What is the leave policy?"]  # once, not again for the search
+
+
+def test_failed_embedding_is_tried_again(monkeypatch):
+    passages = main.rag_service.passages
+    passages.start_embedding.cache_clear()
+    embed = MagicMock(side_effect=[RuntimeError("no connection"), WordEmbeddings().embed_query("leave")])
+    monkeypatch.setattr(passages, "embeddings", MagicMock(embed_query=embed))
+    assert passages.search("leave", k=3, roles=["general"])
 
 
 # --- Role access ---

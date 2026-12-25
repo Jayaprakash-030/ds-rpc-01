@@ -163,6 +163,9 @@ class ChatRequest(BaseModel):
 def choose_route(message: ChatRequest) -> tuple[str, str]:
     # A follow-up like "And her manager?" becomes a full question before anything reads it
     question = rag_service.standalone_question(message.message, message.history)
+    # A document search needs the question's embedding, so OpenAI makes it while the router is choosing.
+    # The other routes don't use it, which wastes a call that costs almost nothing.
+    rag_service.passages.start_embedding(question)
     return question, query_router.getroute(query=question)["route"]
 
 

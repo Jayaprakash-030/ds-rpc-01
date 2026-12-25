@@ -1,6 +1,8 @@
 """Save the document passages in Postgres and find them again."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from typing import List, Optional
 
 from langchain_core.documents import Document
@@ -25,6 +27,19 @@ class PassageStore:
             model=self.config.embedding_model,
             openai_api_key=os.getenv("OPENAI_API_KEY"),
         )
+        # start_embedding(question) makes the call in the background and remembers the last 100 questions.
+        # It never sees a passage: which ones a user may read is decided in search().
+        threads = ThreadPoolExecutor(max_workers=32)
+        self.start_embedding = lru_cache(maxsize=100)(
+            lambda question: threads.submit(self.embeddings.embed_query, question)
+        )
+
+    def _question_embedding(self, question: str) -> List[float]:
+        try:
+            return self.start_embedding(question).result()
+        except Exception:
+            self.start_embedding.cache_clear()  # a failed call must not be remembered
+            return self.embeddings.embed_query(question)
 
     def embed(self, chunks: List[Document]):
         """One embedding per passage, made by OpenAI."""
@@ -55,7 +70,7 @@ class PassageStore:
 
     def search(self, query: str, k: int, roles: Optional[List[str]]) -> List[Document]:
         """The k passages closest in meaning. <-> is pgvector's distance between two embeddings."""
-        embedding = self.embeddings.embed_query(query)
+        embedding = self._question_embedding(query)
         with connect() as conn:
             rows = conn.execute(
                 """
