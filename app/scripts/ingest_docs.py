@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import argparse
 from pathlib import Path
@@ -51,7 +52,8 @@ def split_markdown_documents(docs):
     final_chunks = []
 
     for doc in docs:
-        content = doc.page_content
+        # The yearly reports underline their section titles instead of marking them with "##"
+        content = re.sub(r"^(\S.*)\n-{3,}$", r"## \1", doc.page_content, flags=re.MULTILINE)
         # Extract role from the folder name (e.g., resources/data/finance/file.md -> finance)
         role = doc.metadata["source"].split("/")[-2]
 

@@ -230,6 +230,12 @@ def test_every_passage_says_where_it_is_from():
     assert len(cash_flow) == 1 and "## Q1 - January to March 2024" in cash_flow[0]
 
 
+def test_underlined_titles_count_as_headings():
+    passages = main.rag_service.passages.all(roles=["finance"])
+    ratios = [p for p in passages if "**Gross Margin**: 60% (Up from 55% in 2023)" in p.page_content]
+    assert [p.metadata["Header 2"] for p in ratios] == ["Key Financial Ratios and Metrics:"]
+
+
 # --- Role access ---
 
 
