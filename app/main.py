@@ -1,5 +1,6 @@
 import json
 import os
+from contextlib import asynccontextmanager
 from typing import List
 from pathlib import Path
 from pydantic import BaseModel
@@ -16,6 +17,7 @@ env_path = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(dotenv_path=env_path)
 
 from app.utils.query_router import QueryRouter
+from app.utils.tracing import ChatTrace, start_tracing, stop_tracing
 from app.services.hr_sql_service import HRSQLService
 from app.services.chitchat_service import ChitchatService
 from app.auth import authenticate_user, create_access_token, decode_access_token
@@ -36,7 +38,14 @@ def rate_limit_key(request:Request):
     return f"ip:{get_remote_address(request)}"
 
 limiter=Limiter(key_func=rate_limit_key) # get_remote_address can be the default
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    start_tracing(rag_service.llm, hr_sql_service.llm, chitchat_service.llm)
+    yield
+    stop_tracing()
+
+app = FastAPI(lifespan=lifespan)
 app.state.limiter=limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -151,6 +160,13 @@ class ChatRequest(BaseModel):
     message: str
     history: List[OneChatHistory] = []
 
+
+def choose_route(message: ChatRequest) -> tuple[str, str]:
+    # A follow-up like "And her manager?" becomes a full question before anything reads it
+    question = rag_service.standalone_question(message.message, message.history)
+    return question, query_router.getroute(query=question)["route"]
+
+
 # Protected production chat endpoint
 @app.post("/chat")
 @limiter.limit("20/minute")
@@ -163,10 +179,14 @@ def query(
     if not message.message or not message.message.strip():
         raise HTTPException(status_code=400, detail="message must not be empty")
 
-    # A follow-up like "And her manager?" becomes a full question before anything reads it
-    question = rag_service.standalone_question(message.message, message.history)
-    route_result = query_router.getroute(query=question)
-    route = route_result['route']
+    trace = ChatTrace(message.message, user["role"])
+    response = trace.run(answer_question, message, user)
+    trace.finish(response["answer"])
+    return response
+
+
+def answer_question(message: ChatRequest, user: dict) -> dict:
+    question, route = choose_route(message)
     if route == "rag":
         try:
             result = rag_service.get_response(
@@ -235,10 +255,9 @@ def query_stream(
     if not message.message or not message.message.strip():
         raise HTTPException(status_code=400, detail="message must not be empty")
 
+    trace = ChatTrace(message.message, user["role"])
     try:
-        question = rag_service.standalone_question(message.message, message.history)
-        route_result = query_router.getroute(query=question)
-        route = route_result["route"]
+        question, route = trace.run(choose_route, message)
     except Exception:
         raise HTTPException(
             status_code=503,
@@ -247,10 +266,9 @@ def query_stream(
 
     # Fail closed before opening the stream when possible
     if route == "hr_sql" and user["role"].lower() not in ("c-level", "hr"):
-        raise HTTPException(
-            status_code=403,
-            detail=f"{user['role']} role does not have access to this HR data.",
-        )
+        denied = f"{user['role']} role does not have access to this HR data."
+        trace.finish(error=denied)
+        raise HTTPException(status_code=403, detail=denied)
 
     def event_generator():
         try:
@@ -269,7 +287,7 @@ def query_stream(
             else:
                 events = chitchat_service.stream_response(question)
 
-            for kind, payload in events:
+            for kind, payload in trace.stream(events):
                 if kind == "sources":
                     yield _sse("sources", {"sources": payload})
                 elif kind == "token":

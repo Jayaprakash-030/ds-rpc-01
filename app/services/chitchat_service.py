@@ -32,12 +32,12 @@ class ChitchatService:
         return prompt | self.llm | StrOutputParser()
 
     def get_response(self, query: str) -> dict:
-        answer = self._chain().invoke({"user_input": query})
+        answer = self._chain().invoke({"user_input": query}, config={"run_name": "Answer"})
         return {"answer": answer, "sources": []}
 
     def stream_response(self, query: str):
         """Yield ("sources", []) once, then ("token", str) chunks."""
         yield ("sources", [])
-        for chunk in self._chain().stream({"user_input": query}):
+        for chunk in self._chain().stream({"user_input": query}, config={"run_name": "Answer"}):
             if chunk:
                 yield ("token", chunk)

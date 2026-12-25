@@ -31,3 +31,6 @@ python-jose[cryptography]==3.3.0
 slowapi==0.1.9
 
 duckdb>=1.0.0
+
+# Tracing
+langfuse==4.18.0
