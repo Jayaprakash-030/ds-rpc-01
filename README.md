@@ -19,6 +19,7 @@ Internal knowledge assistant for FinSolve Technologies with role-based access co
 - `web/` — Next.js + TypeScript UI
 - `resources/data/` — Source documents, organized by role
 - `chroma_db/` — Canonical production Chroma database
+- `tests/` — Tests that run on every pull request
 - `evals/` — The golden dataset, the checks and the command that runs them
 - `app/scripts/` — Ingestion and dataset generation scripts
 - `results/` — Evaluation outputs
@@ -70,6 +71,13 @@ npm run dev
 ```
 
 Open the UI at `http://localhost:3000`. The app should call the API at `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`).
+
+## Tests
+```bash
+pip install pytest
+pytest tests
+```
+GitHub runs these on every pull request (`.github/workflows/tests.yml`). They check that the app starts, that login and tokens work, that unsafe SQL is refused, and that each role reaches only its own data. They need no OpenAI key.
 
 ## Evaluation
 ```bash
