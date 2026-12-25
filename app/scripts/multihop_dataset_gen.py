@@ -190,8 +190,10 @@ if __name__ == "__main__":
     multi_df = multi_df.head(multi_target)
     single_df = single_df.head(single_target)
 
-    multihop_path = REPO_ROOT / "evals" / "multihop_dataset.csv"
-    singlehop_path = REPO_ROOT / "evals" / "singlehop_dataset.csv"
+    # Drafts to pick from. Copy the good questions into evals/golden_dataset.csv by hand.
+    multihop_path = REPO_ROOT / "results" / "draft_multihop_questions.csv"
+    singlehop_path = REPO_ROOT / "results" / "draft_singlehop_questions.csv"
+    multihop_path.parent.mkdir(parents=True, exist_ok=True)
     multi_df.to_csv(multihop_path, index=False)
     single_df.to_csv(singlehop_path, index=False)
 

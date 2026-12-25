@@ -17,7 +17,8 @@ model = ChatOpenAI(
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 DATA_PATH = str(ROOT_DIR / "resources" / "data")
-OUTPUT_FILE = str(ROOT_DIR / "evals" / "golden_dataset.csv")
+# A draft to pick from. Copy the good questions into evals/golden_dataset.csv by hand.
+OUTPUT_FILE = str(ROOT_DIR / "results" / "draft_golden_questions.csv")
 
 # Professional System Prompt for high-quality Q&A
 PROMPT_TEMPLATE = """
@@ -66,7 +67,7 @@ def process_files():
                     for i, row in df.head(10).iterrows():
                         context = " | ".join([f"{col}: {val}" for col, val in row.items()])
                         q, a = generate_qa_pair(context)
-                        if q: golden_dataset.append({"question": q, "ground_truth": a, "source": filename})
+                        if q: golden_dataset.append({"question": q, "reference": a, "source": filename})
                 except Exception as e:
                     print(f"Error reading CSV {filename}: {e}")
 
@@ -78,7 +79,7 @@ def process_files():
                     for section in sections[1:6]:
                         if len(section.strip()) > 50: # Only process substantial sections
                             q, a = generate_qa_pair(section.strip())
-                            if q: golden_dataset.append({"question": q, "ground_truth": a, "source": filename})
+                            if q: golden_dataset.append({"question": q, "reference": a, "source": filename})
 
     # Save Results
     if golden_dataset:
