@@ -65,11 +65,11 @@ Questions that need several passages are the weakest spot.
 ## Setup
 You need Python 3.10, Node.js 20.9 or newer, Docker and an OpenAI API key.
 
-**1. Install the packages**
+**1. Install the packages**, with the ones for the tests and evals
 ```bash
 python3.10 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-evals.txt
 ```
 
 **2. Fill in the settings**
@@ -103,7 +103,6 @@ To run everything in Docker instead, do steps 1 to 3 and then `docker compose up
 
 ## Tests and evals
 ```bash
-pip install pytest==9.1.1
 pytest tests                  # does the code work? No OpenAI key needed
 python evals/run_evals.py     # are the answers good? A few hundred AI calls
 ```
