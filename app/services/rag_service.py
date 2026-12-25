@@ -1,4 +1,5 @@
 import os
+import re
 import time
 from typing import Optional, List
 from langchain_openai import ChatOpenAI
@@ -13,6 +14,11 @@ from app.services.vector_store import VectorStoreManager
 
 from pathlib import Path
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "finsolve_system.md"
+
+def split_words(text: str) -> List[str]:
+    """Words for keyword search, so "**PostgreSQL**:" matches "PostgreSQL". Decimals like 11.36 stay whole."""
+    return re.findall(r"\w+(?:[.,]\d+)*", text.lower())
+
 
 class RAGService:
     def __init__(self, config: Optional[RAGConfig] = None):
@@ -272,6 +278,6 @@ Rules:
         if not documents:
             return None
 
-        bm25_retriever = BM25Retriever.from_documents(documents)
+        bm25_retriever = BM25Retriever.from_documents(documents, preprocess_func=split_words)
         bm25_retriever.k = k
         return bm25_retriever
