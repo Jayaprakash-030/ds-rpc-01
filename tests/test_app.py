@@ -236,6 +236,11 @@ def test_underlined_titles_count_as_headings():
     assert [p.metadata["Header 2"] for p in ratios] == ["Key Financial Ratios and Metrics:"]
 
 
+@pytest.mark.parametrize("words", ["first quarter", "1st quarter", "First-Quarter"])
+def test_quarters_in_words_match_the_short_form(words):
+    assert split_words(f"revenue in the {words} of 2024") == split_words("revenue in Q1 of 2024")
+
+
 # --- Role access ---
 
 

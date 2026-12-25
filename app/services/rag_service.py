@@ -21,10 +21,14 @@ COMMON_WORDS = set(
     "that the their there this to was we were what when where which who why with you".split()
 )
 
+# The documents write Q1. A question may say "first quarter".
+QUARTERS = {"first": "q1", "1st": "q1", "second": "q2", "2nd": "q2", "third": "q3", "3rd": "q3", "fourth": "q4", "4th": "q4"}
+
 
 def split_words(text: str) -> List[str]:
     """Words for keyword search, so "**PostgreSQL**:" matches "PostgreSQL". Decimals like 11.36 stay whole."""
-    words = re.findall(r"\w+(?:[.,]\d+)*", text.lower())
+    text = re.sub(rf"\b({'|'.join(QUARTERS)})[ -]quarter\b", lambda match: QUARTERS[match[1]], text.lower())
+    words = re.findall(r"\w+(?:[.,]\d+)*", text)
     return [word for word in words if word not in COMMON_WORDS]
 
 
