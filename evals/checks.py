@@ -30,9 +30,9 @@ from app.auth import create_access_token
 from app.config.rag_config import RAGConfig
 from app.services import hr_db, rag_service
 from app.services.hr_sql_service import _SQL_FAILURE_ANSWER, HRSQLService
+from app.utils.prompts import PROMPT_DIR
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "resources" / "data"
-PROMPT_DIR = Path(main.__file__).parent / "prompts"
 
 # The login key and the rate limit of the real app aren't needed here
 os.environ["JWT_SECRET_KEY"] = "only-for-the-evals"
@@ -286,7 +286,8 @@ def check_conversations(rows, find_problems):
         answer, error = ask_app(row, row["role"] or "hr")
         problems = [] if error else find_problems(row, answer)
         steps = {name: seen.get(name, "") for name in ("full_question", "route", "sql")}
-        results.append(outcome(row["kind"], row["question"], problems, error, answer=answer, **steps))
+        details = {"history": row["history"], "answer": answer, **steps}
+        results.append(outcome(row["kind"], row["question"], problems, error, **details))
     return results
 
 

@@ -13,6 +13,7 @@ from app.services.vector_store import PassageRetriever, PassageStore
 
 from pathlib import Path
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "finsolve_system.md"
+REWRITE_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "query_rewrite.md"
 
 # Words found in most questions and documents say nothing about the topic.
 # "it" is left out because it could mean the IT team; "s" is what remains of "FinSolve's".
@@ -37,6 +38,7 @@ class RAGService:
         self.config = config or RAGConfig()
         self.passages = PassageStore(self.config)
         self.system_prompt_template = PROMPT_PATH.read_text(encoding="utf-8")
+        self.rewrite_prompt = REWRITE_PROMPT_PATH.read_text(encoding="utf-8")
         self.llm = ChatOpenAI(
             model=self.config.llm_model,
             openai_api_key=os.getenv("OPENAI_API_KEY"),
@@ -80,24 +82,8 @@ class RAGService:
             return query
 
     def _rewrite_query(self, query, history):
-        system_message='''
-Given the chat history and the latest user message, write the latest message as a full question that makes sense without the history. The full question is used to choose between company documents and the employee table, and then to look up the answer.
-
-Rules:
-- Replace words like "she", "that" or "the second one" with the name or topic from the history that they stand for.
-- If the message leaves out what it asks for (like "And Finance?"), take that from the history.
-- Otherwise keep the user's own words. Do not add anything the user did not ask for.
-- If the message already makes sense without the history, return it unchanged, even if the history is about something else.
-- If the message is a greeting, thanks or small talk, return it unchanged.
-- If the user asks to change, add or delete something, keep it a request. Do not turn it into a question.
-- Several employees can have the same name. If the user means one of them, add the employee ID that the history gives for that person. If it is not clear which one, use the name without an ID.
-- "I", "me" and "my" stand for the person who is asking. Keep these words, and never put a name or an employee ID in their place, even if the history gives one.
-- If the history is about that person's own record ("You have 7 days left"), the follow-up is about them too, so write it with "I" or "my".
-- Do NOT answer the question.
-- Return ONLY the full question.
-        '''
         messages= [
-            SystemMessage(content=system_message)
+            SystemMessage(content=self.rewrite_prompt)
         ]
         for turn in history:
             if turn['role'] in ("user", "human"):

@@ -14,6 +14,7 @@ from app.services.hr_db import get_schema_description, run_select
 from app.utils.tracing import trace_sql
 
 SQL_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "sql_system.md"
+SQL_REPAIR_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "sql_repair.md"
 HR_QUERY_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "hr_query_system.md"
 
 _SQL_FAILURE_ANSWER = (
@@ -41,6 +42,7 @@ class HRSQLService:
             temperature=0,
         )
         self.sql_system_prompt = SQL_PROMPT_PATH.read_text(encoding="utf-8")
+        self.sql_repair_prompt = SQL_REPAIR_PROMPT_PATH.read_text(encoding="utf-8")
         self.hr_query_system_prompt = HR_QUERY_PROMPT_PATH.read_text(encoding="utf-8")
 
     def _generate_sql(self, query: str) -> str:
@@ -66,13 +68,7 @@ class HRSQLService:
         repair_prompt = ChatPromptTemplate.from_messages(
             [
                 ("system", final_sql_system_prompt),
-                (
-                    "human",
-                    "The previous SQL failed. Fix it and output ONLY the corrected SQL.\n\n"
-                    "User question:\n{user_input}\n\n"
-                    "Previous SQL:\n{bad_sql}\n\n"
-                    "Error:\n{error}",
-                ),
+                ("human", self.sql_repair_prompt),
             ]
         )
         chain = repair_prompt | self.llm | StrOutputParser()
