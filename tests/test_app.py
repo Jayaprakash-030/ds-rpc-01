@@ -203,7 +203,7 @@ def test_demo_visitor_is_one_sample_employee(monkeypatch, demo_on, role):
     record, _ = json.JSONDecoder().raw_decode(checks.seen["prompt"].split("Record:\n")[1])
     assert (record["employee_id"], record["full_name"]) == (employee_id, name)
     # The name on the page has to mean one person, also when HR asks about them
-    assert len(hr_db.run_select(f"SELECT 1 FROM employees WHERE full_name = '{name}'")) == 1
+    assert hr_db.run_select(f"SELECT employee_id FROM employees WHERE full_name = '{name}'") == [{"employee_id": employee_id}]
 
 
 def test_demo_visitors_reach_only_their_roles_data(monkeypatch, demo_on):
