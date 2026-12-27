@@ -15,7 +15,7 @@ APP_DIR_PATH = Path(__file__).resolve().parents[1]
 QUERY_ROUTER_PROMPT = APP_DIR_PATH / "prompts" / "query_router.md"
 
 class RouteDecision(BaseModel):
-    route: Literal["rag", "hr_sql", "chitchat"]
+    route: Literal["rag", "hr_sql", "own_record", "chitchat", "change"]
 
 class QueryRouter:
     def __init__(self):

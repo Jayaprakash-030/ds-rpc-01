@@ -56,7 +56,15 @@ class RAGService:
                 normalized.append({"role": role, "content": str(content)})
 
         max_turns = self.config.max_history_turns
-        return normalized[-max_turns:]
+        # Newest first, so that a long chat loses its oldest text
+        kept, chars_left = [], self.config.max_history_chars
+        for turn in reversed(normalized[-max_turns:]):
+            if chars_left <= 0:
+                break
+            content = turn["content"][:chars_left]
+            kept.insert(0, {**turn, "content": content})
+            chars_left -= len(content)
+        return kept
 
     def standalone_question(self, query, history=None):
         """Turn a follow-up into a full question: "And her manager?" becomes "Who is Isha Chowdhury's manager?".
@@ -81,7 +89,10 @@ Rules:
 - Otherwise keep the user's own words. Do not add anything the user did not ask for.
 - If the message already makes sense without the history, return it unchanged, even if the history is about something else.
 - If the message is a greeting, thanks or small talk, return it unchanged.
+- If the user asks to change, add or delete something, keep it a request. Do not turn it into a question.
 - Several employees can have the same name. If the user means one of them, add the employee ID that the history gives for that person. If it is not clear which one, use the name without an ID.
+- "I", "me" and "my" stand for the person who is asking. Keep these words, and never put a name or an employee ID in their place, even if the history gives one.
+- If the history is about that person's own record ("You have 7 days left"), the follow-up is about them too, so write it with "I" or "my".
 - Do NOT answer the question.
 - Return ONLY the full question.
         '''

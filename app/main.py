@@ -19,7 +19,8 @@ load_dotenv(dotenv_path=env_path)
 
 from app.utils.query_router import QueryRouter
 from app.utils.tracing import ChatTrace, save_feedback, start_tracing, stop_tracing
-from app.services.hr_sql_service import HRSQLService
+from app.services.hr_sql_service import HRSQLService, no_access_message
+from app.services.own_record_service import OwnRecordService
 from app.services.chitchat_service import ChitchatService
 from app.auth import (
     authenticate_user,
@@ -51,7 +52,7 @@ limiter=Limiter(key_func=rate_limit_key) # get_remote_address can be the default
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    start_tracing(rag_service.llm, hr_sql_service.llm, chitchat_service.llm)
+    start_tracing(rag_service.llm, hr_sql_service.llm, own_record_service.llm, chitchat_service.llm)
     yield
     stop_tracing()
 
@@ -78,6 +79,7 @@ rag_config = RAGConfig()
 rag_service = RAGService(config=rag_config)
 query_router = QueryRouter()
 hr_sql_service = HRSQLService()
+own_record_service = OwnRecordService(config=rag_config)
 chitchat_service = ChitchatService(config=rag_config)
 
 # Authentication dependency
@@ -90,7 +92,7 @@ def authenticate(credentials: HTTPBasicCredentials | None = Depends(security)):
         raise HTTPException(status_code=500, detail="Authentication is not configured")
     if user is None:
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    return {"username": user.username, "role": user.role}
+    return {"username": user.username, "role": user.role, "employee_id": user.employee_id}
 
 def authenticate_token(credentials: HTTPAuthorizationCredentials | None = Depends(bearer_security)):
     if credentials is None:
@@ -121,7 +123,7 @@ def authenticate_token(credentials: HTTPAuthorizationCredentials | None = Depend
 @app.post("/login")
 @limiter.limit("5/minute")
 def login(request:Request, user=Depends(authenticate)):
-    access_token = create_access_token(user['username'], user['role'])
+    access_token = create_access_token(user['username'], user['role'], user['employee_id'])
     return {
         "access_token": access_token,
         "token_type": "bearer"
@@ -160,6 +162,31 @@ class ChatRequest(BaseModel):
     history: List[OneChatHistory] = []
 
 
+# The answer to "Change Sara's salary". It is fixed, so no AI can claim that something was changed.
+CHANGE_REPLY = (
+    "I can't change records or submit requests, so nothing was changed. "
+    "For employee records, leave and expense claims, please use the HRMS portal. "
+    "If you also have a question, send it on its own and I'll answer it."
+)
+
+
+def stream_change_reply():
+    yield ("sources", [])
+    yield ("token", CHANGE_REPLY)
+
+
+def check_message(text: str):
+    """Refuse a message that is empty or too long before any AI call, so it costs nothing."""
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="message must not be empty")
+    limit = rag_config.max_message_chars
+    if len(text) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Your message has {len(text):,} characters. The limit is {limit:,}.",
+        )
+
+
 def choose_route(message: ChatRequest) -> tuple[str, str]:
     # A follow-up like "And her manager?" becomes a full question before anything reads it
     question = rag_service.standalone_question(message.message, message.history)
@@ -178,8 +205,7 @@ def query(
     user=Depends(authenticate_token),
 ):
 
-    if not message.message or not message.message.strip():
-        raise HTTPException(status_code=400, detail="message must not be empty")
+    check_message(message.message)
 
     trace = ChatTrace(message.message, user["role"])
     response = trace.run(answer_question, message, user)
@@ -234,6 +260,18 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
             "sources": result["sources"],
             "role": user["role"]
         }
+    elif route == "own_record":
+        try:
+            result = own_record_service.get_response(question, user["employee_id"])
+        except Exception:
+            logger.exception("Question failed")
+            raise HTTPException(
+                status_code=503,
+                detail="Chat service temporarily unavailable. Please try again.",
+            )
+        return {**result, "role": user["role"]}
+    elif route == "change":
+        return {"answer": CHANGE_REPLY, "sources": [], "role": user["role"]}
     else:
         # chitchat + any unexpected route: no retrieval, empty sources
         try:
@@ -261,8 +299,7 @@ def query_stream(
     message: ChatRequest,
     user=Depends(authenticate_token),
 ):
-    if not message.message or not message.message.strip():
-        raise HTTPException(status_code=400, detail="message must not be empty")
+    check_message(message.message)
 
     trace = ChatTrace(message.message, user["role"])
     try:
@@ -275,7 +312,7 @@ def query_stream(
 
     # Fail closed before opening the stream when possible
     if route == "hr_sql" and user["role"].lower() not in ("c-level", "hr"):
-        denied = f"{user['role']} role does not have access to this HR data."
+        denied = no_access_message(user["role"])
         trace.finish(error=denied)
         raise HTTPException(status_code=403, detail=denied)
 
@@ -293,6 +330,10 @@ def query_stream(
                     query=question,
                     user_role=user["role"],
                 )
+            elif route == "own_record":
+                events = own_record_service.stream_response(question, user["employee_id"])
+            elif route == "change":
+                events = stream_change_reply()
             else:
                 events = chitchat_service.stream_response(question)
 

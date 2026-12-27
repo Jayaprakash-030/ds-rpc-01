@@ -17,6 +17,7 @@ class AuthUser:
     username:str
     password_hash:str
     role:str
+    employee_id:Optional[str]=None  # the person's row in the employees table, if they have one
 
 def password_hash(password:str)->str:
     return pwd_context.hash(password)
@@ -36,7 +37,8 @@ def load_users_from_env()-> Dict[str, AuthUser]:
         user = AuthUser(
         username=item['username'],
         password_hash=item['password_hash'],
-        role=item['role'].lower()
+        role=item['role'].lower(),
+        employee_id=item.get('employee_id') or None
         )
         users[user.username]=user
 
@@ -60,7 +62,7 @@ def authenticate_user(username:str, password:str):
     return user
 
 
-def create_access_token(username:str, role:str):
+def create_access_token(username:str, role:str, employee_id:Optional[str]=None):
     secret_key = os.getenv("JWT_SECRET_KEY")
     algorithm = os.getenv("JWT_ALGORITHM", "HS256")
     expire_minutes = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
@@ -77,6 +79,8 @@ def create_access_token(username:str, role:str):
         "role": role,
         "exp": expires_at
     }
+    if employee_id:
+        payload["employee_id"] = employee_id
 
     encoded_jwt = jwt.encode(
         payload,
@@ -108,6 +112,7 @@ def decode_access_token(token:str):
     return {
         "username": username,
         "role": role,
+        "employee_id": payload.get("employee_id"),
     }
 
 

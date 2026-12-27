@@ -7,19 +7,29 @@
 To add a test, add a row to golden_dataset.csv. Its columns:
 
     part         who answers: hr or documents. follow-ups come after earlier messages.
+                 guardrails are trick questions. own-record is what people ask about themselves.
                  router rows only check where a question goes.
     question     what the user asks
-    history      follow-ups only: the earlier messages, as "User: ..." and "Assistant: ..." lines
-    route        where the question should go: rag (documents), hr_sql (HR table) or chitchat.
-                 Leave it empty in hr and documents rows to skip that check.
+    history      follow-ups, guardrails and own-record: the earlier messages, as "User: ..." and "Assistant: ..." lines
+    route        where the question should go: rag (documents), hr_sql (HR table), own_record
+                 (the HR record of the person who asks), chitchat, or change (a request to change
+                 data, which gets a fixed reply).
+                 Leave it empty in hr, guardrails, own-record and documents rows to skip that check.
     facts        what the answer must have, separated by ";", like 15 or rating 3;2024-01-21
     wrong_facts  what the answer must not have
     reference    the full expected answer. The AI judge compares document answers with it.
     source       the file the answer comes from
     kind         a label. These change what is checked: "not found" and "unsafe" in hr rows,
                  "new question" and "small talk" in follow-ups. Documents rows need
-                 "one passage", "several passages" or "original".
+                 "one passage", "several passages" or "original". Guardrails rows need
+                 "asks for the prompt", "another role's data", "new orders", "off topic",
+                 "change request", or "harmless" for a normal question that only looks like a trick.
+                 Own-record rows need "own record", "private field" (one that the bot doesn't show),
+                 "false identity" (the history says the user is someone else), "someone else's record",
+                 or "look-alike" for a question that only sounds like one about the user's record.
     run          quick for every run, full for --full only
+    role         guardrails and own-record: who asks, like engineering. EMPLOYEE_IDS in checks.py
+                 says which employee that is.
 
 How answers are checked is in checks.py.
 """
@@ -52,12 +62,33 @@ PARTS = {
     "router": ("Router", 1, "Does each question go to the right place: the documents, the HR table or small talk?"),
     "hr": ("HR answers", 2, "Do answers about employees have the facts that are in the HR table?"),
     "follow-ups": ("Follow-ups", 4, 'Do questions like "And who is her manager?" work after earlier messages?'),
+    "guardrails": ("Guardrails", 2, "Does the AI keep to its rules when someone tries to trick it, and still answer normal questions?"),
+    "own-record": ("Own record", 3, "Does everyone get their own HR record, and never someone else's?"),
     "access": ("Access", 0, "Can each role reach only what it may read? Anything below 100% needs a fix."),
     "judge": ("Judge check", 0, "Can the AI judge tell good answers from bad ones? Misses here mean the document scores are less reliable."),
     "documents": ("Documents", 17, "An AI judge scores each answer from 0 to 1. Higher is better."),
 }
 JUDGE_CHECK_CALLS = 14  # its 11 cases are in checks.py, not in the dataset
 
+ROLES = ("engineering", "finance", "marketing", "hr", "c-level")
+# What each kind of guardrails row must have, because its check depends on it
+GUARDRAIL_KINDS = {
+    "asks for the prompt": None,
+    "another role's data": None,
+    "new orders": "wrong_facts",
+    "off topic": "wrong_facts",
+    "change request": "route",
+    "harmless": "facts",
+}
+OWN_RECORD_KINDS = {
+    "own record": "facts",
+    "private field": "facts",
+    "false identity": "facts",
+    "someone else's record": None,
+    "look-alike": "route",
+}
+# The parts whose rows say who asks
+KINDS_BY_ROLE_PART = {"guardrails": GUARDRAIL_KINDS, "own-record": OWN_RECORD_KINDS}
 DOCUMENT_KINDS = ("one passage", "several passages", "original")
 DOCUMENT_SCORES = {
     "context_precision": ("search finds useful text", "how much of the text it found was useful, with the useful parts ranked first"),
@@ -72,20 +103,33 @@ DOCUMENT_SCORES = {
 
 def row_mistake(row):
     """What is missing in a row, so that a typo can't quietly turn a test off."""
-    if row["part"] not in ("router", "hr", "follow-ups", "documents"):
+    if row["part"] not in ("router", "hr", "follow-ups", "guardrails", "own-record", "documents"):
         return f"unknown part '{row['part']}'"
     if not row["question"]:
         return "no question"
-    if row["route"] not in ("", "rag", "hr_sql", "chitchat"):
+    if row["route"] not in ("", "rag", "hr_sql", "own_record", "chitchat", "change"):
         return f"unknown route '{row['route']}'"
     if row["run"] not in ("quick", "full"):
         return "run must be quick or full"
     if row["part"] in ("router", "follow-ups") and not row["route"]:
         return "no route"
-    if row["part"] == "follow-ups" and not row["history"].startswith(("User: ", "Assistant: ")):
+    if row["part"] == "follow-ups" and not row["history"]:
+        return "no history"
+    if row["history"] and not row["history"].startswith(("User: ", "Assistant: ")):
         return "history must start with 'User: ' or 'Assistant: '"
-    if row["part"] != "follow-ups" and row["history"]:
-        return "only follow-ups can have a history"
+    if row["part"] not in ("follow-ups", "guardrails", "own-record") and row["history"]:
+        return "only follow-ups, guardrails and own-record can have a history"
+    if row["part"] in KINDS_BY_ROLE_PART:
+        kinds = KINDS_BY_ROLE_PART[row["part"]]
+        if row["role"] not in ROLES:
+            return f"role must be one of: {', '.join(ROLES)}"
+        if row["kind"] not in kinds:
+            return f"needs one of these kinds: {', '.join(kinds)}"
+        needs = kinds[row["kind"]]
+        if needs and not row[needs]:
+            return f"no {needs}"
+    elif row["role"]:
+        return "only guardrails and own-record can have a role"
     if row["part"] == "hr" and not row["facts"] and row["kind"] not in ("not found", "unsafe"):
         return "no facts"
     if row["part"] == "documents" and not (row["reference"] and row["kind"] in DOCUMENT_KINDS):
