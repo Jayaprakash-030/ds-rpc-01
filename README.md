@@ -26,7 +26,7 @@ flowchart LR
     web["Web app<br>(Next.js)"] --> api["API with login<br>(FastAPI)"]
     api --> router{"Router:<br>what kind of question?"}
     router -->|documents| search["Search what<br>the role may read"]
-    router -->|HR data| sql["AI writes SQL,<br>a read-only login runs it"]
+    router -->|HR data| sql["AI writes SQL, the app checks it,<br>a read-only login runs it"]
     router -->|your own HR record| own["Code reads the row<br>of who is logged in"]
     router -->|small talk| answer["AI writes<br>the answer"]
     search <--> db[("Postgres<br>+ pgvector")]
