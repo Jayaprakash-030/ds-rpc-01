@@ -44,6 +44,7 @@ flowchart LR
 | `resources/data/` | The company's documents and HR data, one folder per role |
 | `evals/` | The test questions and the command that scores the answers |
 | `tests/` | Tests that run on every pull request |
+| `deploy/` | The setup for AWS, and the steps to put the app online |
 
 The models and search settings are in `app/config/rag_config.py`.
 
@@ -69,11 +70,11 @@ Questions that need several passages are the weakest spot.
 ## Setup
 You need Python 3.10, Node.js 20.9 or newer, Docker and an OpenAI API key.
 
-**1. Install the packages**
+**1. Install the packages**, with the ones for the tests and evals
 ```bash
 python3.10 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-evals.txt
 ```
 
 **2. Fill in the settings**
@@ -107,7 +108,6 @@ To run everything in Docker instead, do steps 1 to 3 and then `docker compose up
 
 ## Tests and evals
 ```bash
-pip install pytest==9.1.1
 pytest tests                  # does the code work? No OpenAI key needed
 python evals/run_evals.py     # are the answers good? A few hundred AI calls
 ```
@@ -119,3 +119,6 @@ The report also lists the questions that went from right to wrong since the last
 
 ## Tracing and ratings
 With [Langfuse](https://langfuse.com) keys in `.env`, each question is saved as a trace: where the router sent it, what it found, the answer, the time and the cost. The web app then shows a thumbs up and down under each answer, and the rating is saved with the trace.
+
+## Hosting
+The API runs on AWS Lambda, the web app on Vercel and the database on Neon, and every merge to `main` goes online by itself. For a demo, the login page can show a button for each of the five roles that needs no password, with a daily limit on questions for everyone together. The steps are in [`deploy/README.md`](deploy/README.md).

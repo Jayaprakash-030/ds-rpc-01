@@ -25,8 +25,8 @@ npm start
 Or build the Docker image from this directory:
 
 ```bash
-docker build -t finsolve-web .
-docker run --rm -p 3000:3000 -e NEXT_PUBLIC_API_URL=http://host.docker.internal:8000 finsolve-web
+docker build --build-arg NEXT_PUBLIC_API_URL=http://localhost:8000 -t finsolve-web .
+docker run --rm -p 3000:3000 finsolve-web
 ```
 
 Note: `NEXT_PUBLIC_*` values are baked in at build time for the browser client.

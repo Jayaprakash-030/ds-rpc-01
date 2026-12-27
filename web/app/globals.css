@@ -124,6 +124,25 @@ textarea {
   line-height: 1.5;
 }
 
+.login-demo {
+  margin-top: 1.75rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.login-demo h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.login-demo p {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
 .login-form {
   margin-top: 1.75rem;
   display: grid;
@@ -196,6 +215,26 @@ textarea {
 .btn-ghost:hover {
   background: var(--paper);
   border-color: #b7c4d3;
+}
+
+.btn-ghost:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* The role on the left, what it can see on the right, or below it when there is no room */
+.btn-role {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.1rem 0.75rem;
+  text-align: left;
+}
+
+.btn-role small {
+  color: var(--ink-muted);
+  font-weight: 400;
 }
 
 .btn-compact {
@@ -340,6 +379,12 @@ textarea {
 
 .empty-state p:last-child {
   margin: 0.45rem 0 0;
+}
+
+.example-questions {
+  display: grid;
+  gap: 0.6rem;
+  margin: 1.1rem 0;
 }
 
 .message {

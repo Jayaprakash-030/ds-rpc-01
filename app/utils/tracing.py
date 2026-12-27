@@ -10,6 +10,7 @@ import os
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
+from threading import Thread
 
 from langchain_core.tracers.context import register_configure_hook
 from langfuse import Langfuse, propagate_attributes
@@ -24,6 +25,7 @@ STEP_NAMES = {
     "PassageRetriever": "Search by meaning",
     "BM25Retriever": "Search by keyword",
 }
+SEND_SECONDS = 3
 SECRET_KEY = re.compile(r"\b[sp]k-[\w*.-]{6,}")
 
 # The app reads its prompts once, when it starts, so these are read then too
@@ -55,6 +57,18 @@ def stop_tracing():
     """Send what is still waiting."""
     if _langfuse:
         _langfuse.shutdown()
+
+
+def _send_before_pause():
+    """AWS Lambda pauses the app as soon as an answer is out, so there everything is sent first.
+
+    Anywhere else the app keeps running, and Langfuse sends in the background.
+    """
+    if os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+        # Langfuse waits for as long as it takes, so this gives up when Langfuse is slow or down
+        sending = Thread(target=_langfuse.flush, daemon=True)
+        sending.start()
+        sending.join(SEND_SECONDS)
 
 
 class ChatTrace:
@@ -112,6 +126,7 @@ class ChatTrace:
             self.root.update(level="ERROR", status_message=_without_keys(error))
         self.root.end()
         self.root = None
+        _send_before_pause()
 
 
 def save_feedback(trace_id, answered_at, helpful, comment):
@@ -132,6 +147,7 @@ def save_feedback(trace_id, answered_at, helpful, comment):
         score_id=f"user-feedback-{trace_id}",
         timestamp=answered_at,
     )
+    _send_before_pause()
     return True
 
 

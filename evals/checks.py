@@ -34,9 +34,10 @@ from app.utils.prompts import PROMPT_DIR
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "resources" / "data"
 
-# The login key and the rate limit of the real app aren't needed here
+# The login key and the limits of the real app aren't needed here
 os.environ["JWT_SECRET_KEY"] = "only-for-the-evals"
 main.limiter.enabled = False
+main.DAILY_QUESTION_LIMIT = -1
 
 # Who each role is in the employees table. Nobody there is c-level, so that login has no record of its own.
 EMPLOYEE_IDS = {

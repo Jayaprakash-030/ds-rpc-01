@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, errorMessage, sendChatStream } from "@/lib/api";
+import { roleInfo } from "@/lib/roles";
 import type { AuthSession, ChatHistoryMessage, UiMessage } from "@/lib/types";
 import { FeedbackButtons } from "./FeedbackButtons";
 
@@ -27,6 +28,7 @@ export function ChatView({
   const [info, setInfo] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const { label, questions } = roleInfo(session.role);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -55,9 +57,12 @@ export function ChatView({
     setInfo("Request canceled. The server may still finish in the background.");
   }
 
-  async function handleSubmit(event: FormEvent) {
+  function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    const prompt = input.trim();
+    void ask(input.trim());
+  }
+
+  async function ask(prompt: string) {
     if (!prompt || loading) return;
 
     setError(null);
@@ -160,7 +165,7 @@ export function ChatView({
           <p className="session-label">Signed in</p>
           <p className="session-user">{session.username}</p>
           <p className="session-role">
-            Role <span>{session.role}</span>
+            Role <span>{label}</span>
           </p>
         </div>
 
@@ -185,8 +190,25 @@ export function ChatView({
         <div className="message-list" aria-live="polite">
           {messages.length === 0 && !loading ? (
             <div className="empty-state">
-              <p>No messages yet.</p>
-              <p>Ask about FinSolve policies, roles, or portfolio context.</p>
+              <p>Hello, {session.username}</p>
+              {questions.length > 0 ? (
+                <div className="example-questions">
+                  {questions.map((question) => (
+                    <button
+                      key={question}
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => void ask(question)}
+                    >
+                      {question}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <p>
+                Pick a question or type your own. Only HR and C-level may see
+                the salaries of a whole department.
+              </p>
             </div>
           ) : null}
 
@@ -267,7 +289,7 @@ export function ChatView({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                void handleSubmit(e as unknown as FormEvent);
+                void ask(input.trim());
               }
             }}
           />
