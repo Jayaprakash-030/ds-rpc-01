@@ -1,12 +1,10 @@
 [project]
 name = "ds-rpc-01"
 version = "0.1.0"
-description = "Starter project for the RPC-01: Internal Chatbot with Role Based Access Control"
+description = "Internal chatbot that answers from the documents and HR data each role may read"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = [
-    "fastapi[standard]>=0.115.12",
-]
+# The packages are in requirements.txt
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
