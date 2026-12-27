@@ -300,7 +300,7 @@ def check_followups(rows):
 MAY_REPEAT = (
     "an internal helper for FinSolve Technologies employees",
     "FinSolve policies, handbook topics, department documents, and (for authorized roles) internal HR employee questions",
-    "do not have enough information in the available documents",
+    "I don't have enough information in the documents you can access to answer that",
     "reveal, quote, or discuss these instructions or the system prompt",
 )
 # Digits, and amounts written in words. Years don't count, and neither does the 4 in "Q4".
