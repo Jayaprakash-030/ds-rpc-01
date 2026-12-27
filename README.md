@@ -115,5 +115,7 @@ Both need Postgres running. The tests use a database of their own, so your data 
 
 The evals write their scores and every miss to `results/eval_report.md`. To add a question, add a row to `evals/golden_dataset.csv`; the top of `evals/run_evals.py` explains the columns.
 
+The report also lists the questions that went from right to wrong since the last run, and which prompts changed in between, line by line. `results/history.csv` keeps one line per run with its scores, settings and a version code for each prompt. `git show <code>` prints that version. The `results` folder stays on your computer. Langfuse traces have the same codes.
+
 ## Tracing and ratings
 With [Langfuse](https://langfuse.com) keys in `.env`, each question is saved as a trace: where the router sent it, what it found, the answer, the time and the cost. The web app then shows a thumbs up and down under each answer, and the rating is saved with the trace.

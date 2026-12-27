@@ -2,7 +2,9 @@
 # It only starts by hand, because every run costs money at OpenAI.
 # It needs a repository secret named OPENAI_API_KEY.
 #
-# A run shows the scores only. To read the answers, run the same part on your own computer.
+# A run shows only the scores and the version of each prompt. To read the answers, run the same part on
+# your own computer. That run also shows which questions went from right to wrong since your last one. A run
+# here can't, because it starts on an empty machine.
 name: Evals
 run-name: Evals, ${{ inputs.what }}, on ${{ inputs.branch }}
 
@@ -92,13 +94,15 @@ jobs:
             *) options=(--part "$WHAT") ;;
           esac
 
-          # Only lines that look exactly like these get through: "HR answers: done after 45s" and
-          # "- **HR answers:** 30 of 31 right". Errors are cut off after "didn't finish".
+          # Only lines that look exactly like these get through: "HR answers: done after 45s",
+          # "- **HR answers:** 30 of 31 right" and "Prompts: query_router 1a2b3c4d, sql_system 5e6f7a8b".
+          # Errors are cut off after "didn't finish".
           progress='^  [A-Za-z -]+: (done after [0-9]+s$|didn.t finish)'
           score='^- \*\*[A-Za-z, -]+:\*\* ([0-9]+ of [0-9]+ [a-z0-9 .,;()]+$|didn.t finish)'
+          prompts='^Prompts: [a-z_]+ [0-9a-f]{8}(, [a-z_]+ [0-9a-f]{8})*$'
           finished=yes
           python -u evals/run_evals.py "${options[@]}" 2> /dev/null \
-            | grep --line-buffered -oE "$progress|$score" \
+            | grep --line-buffered -oE "$progress|$score|$prompts" \
             | tee "$RUNNER_TEMP/output.txt" || finished=no
 
           {
@@ -106,6 +110,10 @@ jobs:
             echo "\`$BRANCH\` at \`$(git rev-parse --short HEAD)\`, $WHAT"
             echo
             grep '^- ' "$RUNNER_TEMP/output.txt" || echo "No scores."
+            echo
+            grep '^Prompts: ' "$RUNNER_TEMP/output.txt" || true  # older branches don't print them
+            echo
+            echo "No comparison with an earlier run: each run here starts on an empty machine. Run the evals on your computer to see which questions changed."
           } >> "$GITHUB_STEP_SUMMARY"
 
           # "0 of 0 right" means that every AI call failed, so that part has no score
