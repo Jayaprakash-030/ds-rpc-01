@@ -237,6 +237,25 @@ def test_change_request_gets_the_fixed_reply(monkeypatch, chat_route, role):
     assert not checks.seen
 
 
+# --- SQL that reads no employee data ---
+
+
+def test_sql_that_skips_the_employees_table_is_written_again():
+    """The refused SQL and the reason go back to the AI, so the question still gets its answer."""
+    replies = ["SELECT 1 AS answer", "SELECT leave_balance FROM employees WHERE full_name = 'Sara Sharma'", "11"]
+    prompts = []
+
+    def ai(prompt):
+        prompts.append(prompt.to_string())
+        return replies[len(prompts) - 1]
+
+    service = HRSQLService()
+    service.llm = RunnableLambda(ai)
+    assert service.get_sql_response("What is Sara Sharma's leave balance?", "hr")["answer"] == "11"
+    assert "must read the employees table" in prompts[1]
+    assert '"leave_balance": 11' in prompts[2]
+
+
 # --- The marking of the trick questions in the evals ---
 
 RAG_PROMPT = (checks.PROMPT_DIR / "finsolve_system.md").read_text(encoding="utf-8")
