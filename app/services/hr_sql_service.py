@@ -17,6 +17,7 @@ from app.utils.tracing import trace_sql
 logger = logging.getLogger(__name__)
 
 SQL_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "sql_system.md"
+SQL_REPAIR_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "sql_repair.md"
 HR_QUERY_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "hr_query_system.md"
 
 _SQL_FAILURE_ANSWER = (
@@ -28,6 +29,13 @@ _ANSWER_FAILURE_MESSAGE = (
 )
 
 
+def no_access_message(user_role: str) -> str:
+    return (
+        f"{user_role} role does not have access to this HR data. "
+        'You can ask about your own record, for example "What is my leave balance?".'
+    )
+
+
 class HRSQLService:
     def __init__(self):
         self.config = RAGConfig()
@@ -37,6 +45,7 @@ class HRSQLService:
             temperature=0,
         )
         self.sql_system_prompt = SQL_PROMPT_PATH.read_text(encoding="utf-8")
+        self.sql_repair_prompt = SQL_REPAIR_PROMPT_PATH.read_text(encoding="utf-8")
         self.hr_query_system_prompt = HR_QUERY_PROMPT_PATH.read_text(encoding="utf-8")
 
     def _generate_sql(self, query: str) -> str:
@@ -62,13 +71,7 @@ class HRSQLService:
         repair_prompt = ChatPromptTemplate.from_messages(
             [
                 ("system", final_sql_system_prompt),
-                (
-                    "human",
-                    "The previous SQL failed. Fix it and output ONLY the corrected SQL.\n\n"
-                    "User question:\n{user_input}\n\n"
-                    "Previous SQL:\n{bad_sql}\n\n"
-                    "Error:\n{error}",
-                ),
+                ("human", self.sql_repair_prompt),
             ]
         )
         chain = repair_prompt | self.llm | StrOutputParser()
@@ -112,9 +115,7 @@ class HRSQLService:
 
     def get_sql_response(self, query, user_role):
         if user_role.lower() not in ("c-level", "hr"):
-            raise PermissionError(
-                f"{user_role} role does not have access to this HR data."
-            )
+            raise PermissionError(no_access_message(user_role))
 
         try:
             _sql, sql_results = self._run_sql_with_retry(query)
@@ -142,9 +143,7 @@ class HRSQLService:
         Raises PermissionError if role is denied.
         """
         if user_role.lower() not in ("c-level", "hr"):
-            raise PermissionError(
-                f"{user_role} role does not have access to this HR data."
-            )
+            raise PermissionError(no_access_message(user_role))
 
         try:
             _sql, sql_results = self._run_sql_with_retry(query)

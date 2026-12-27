@@ -13,6 +13,7 @@ from app.services.vector_store import PassageRetriever, PassageStore
 
 from pathlib import Path
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "finsolve_system.md"
+REWRITE_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "query_rewrite.md"
 
 # Words found in most questions and documents say nothing about the topic.
 # "it" is left out because it could mean the IT team; "s" is what remains of "FinSolve's".
@@ -21,10 +22,14 @@ COMMON_WORDS = set(
     "that the their there this to was we were what when where which who why with you".split()
 )
 
+# The documents write Q1. A question may say "first quarter".
+QUARTERS = {"first": "q1", "1st": "q1", "second": "q2", "2nd": "q2", "third": "q3", "3rd": "q3", "fourth": "q4", "4th": "q4"}
+
 
 def split_words(text: str) -> List[str]:
     """Words for keyword search, so "**PostgreSQL**:" matches "PostgreSQL". Decimals like 11.36 stay whole."""
-    words = re.findall(r"\w+(?:[.,]\d+)*", text.lower())
+    text = re.sub(rf"\b({'|'.join(QUARTERS)})[ -]quarter\b", lambda match: QUARTERS[match[1]], text.lower())
+    words = re.findall(r"\w+(?:[.,]\d+)*", text)
     return [word for word in words if word not in COMMON_WORDS]
 
 
@@ -33,6 +38,7 @@ class RAGService:
         self.config = config or RAGConfig()
         self.passages = PassageStore(self.config)
         self.system_prompt_template = PROMPT_PATH.read_text(encoding="utf-8")
+        self.rewrite_prompt = REWRITE_PROMPT_PATH.read_text(encoding="utf-8")
         self.llm = ChatOpenAI(
             model=self.config.llm_model,
             openai_api_key=os.getenv("OPENAI_API_KEY"),
@@ -52,7 +58,15 @@ class RAGService:
                 normalized.append({"role": role, "content": str(content)})
 
         max_turns = self.config.max_history_turns
-        return normalized[-max_turns:]
+        # Newest first, so that a long chat loses its oldest text
+        kept, chars_left = [], self.config.max_history_chars
+        for turn in reversed(normalized[-max_turns:]):
+            if chars_left <= 0:
+                break
+            content = turn["content"][:chars_left]
+            kept.insert(0, {**turn, "content": content})
+            chars_left -= len(content)
+        return kept
 
     def standalone_question(self, query, history=None):
         """Turn a follow-up into a full question: "And her manager?" becomes "Who is Isha Chowdhury's manager?".
@@ -68,21 +82,8 @@ class RAGService:
             return query
 
     def _rewrite_query(self, query, history):
-        system_message='''
-Given the chat history and the latest user message, write the latest message as a full question that makes sense without the history. The full question is used to choose between company documents and the employee table, and then to look up the answer.
-
-Rules:
-- Replace words like "she", "that" or "the second one" with the name or topic from the history that they stand for.
-- If the message leaves out what it asks for (like "And Finance?"), take that from the history.
-- Otherwise keep the user's own words. Do not add anything the user did not ask for.
-- If the message already makes sense without the history, return it unchanged, even if the history is about something else.
-- If the message is a greeting, thanks or small talk, return it unchanged.
-- Several employees can have the same name. If the user means one of them, add the employee ID that the history gives for that person. If it is not clear which one, use the name without an ID.
-- Do NOT answer the question.
-- Return ONLY the full question.
-        '''
         messages= [
-            SystemMessage(content=system_message)
+            SystemMessage(content=self.rewrite_prompt)
         ]
         for turn in history:
             if turn['role'] in ("user", "human"):

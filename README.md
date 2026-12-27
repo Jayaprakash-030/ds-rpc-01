@@ -9,6 +9,7 @@ When Finance asks "What was the gross margin in Q4?", the bot answers and names 
 ## What it does
 - **Answers from documents** with a search by meaning and by keyword, and names its sources
 - **Answers HR questions** like "How many people work in QA?" by writing SQL for the employees table
+- **Answers questions about yourself** like "How many days of leave do I have left?" from your own HR record, whatever your role. The code reads that one row, using the employee ID in your login
 - **Follows the conversation**, so "And who is her manager?" works
 - **Checks the role in code before it searches**, so it doesn't rely on the AI to keep a secret
 
@@ -26,11 +27,14 @@ flowchart LR
     api --> router{"Router:<br>what kind of question?"}
     router -->|documents| search["Search what<br>the role may read"]
     router -->|HR data| sql["AI writes SQL,<br>a read-only login runs it"]
+    router -->|your own HR record| own["Code reads the row<br>of who is logged in"]
     router -->|small talk| answer["AI writes<br>the answer"]
     search <--> db[("Postgres<br>+ pgvector")]
     sql <--> db
+    own <--> db
     search --> answer
     sql --> answer
+    own --> answer
 ```
 
 | Folder | What is in it |
@@ -78,7 +82,7 @@ pip install -r requirements-evals.txt
 cp .env.example .env
 python -m app.scripts.hash_password --password "your password"
 ```
-`.env` explains each setting. The second command prints the password hash that goes into `AUTH_USERS_JSON`.
+`.env` explains each setting. The second command prints the password hash that goes into `AUTH_USERS_JSON`. Add an `employee_id` to a login there, and that person can ask about their own HR record.
 
 **3. Start Postgres and load the data**
 ```bash
@@ -110,6 +114,8 @@ python evals/run_evals.py     # are the answers good? A few hundred AI calls
 Both need Postgres running. The tests use a database of their own, so your data stays as it is.
 
 The evals write their scores and every miss to `results/eval_report.md`. To add a question, add a row to `evals/golden_dataset.csv`; the top of `evals/run_evals.py` explains the columns.
+
+The report also lists the questions that went from right to wrong since the last run, and which prompts changed in between, line by line. `results/history.csv` keeps one line per run with its scores, settings, a code for the loaded document passages and a version code for each prompt. `git show <code>` prints that version. The `results` folder stays on your computer. Langfuse traces have the same codes.
 
 ## Tracing and ratings
 With [Langfuse](https://langfuse.com) keys in `.env`, each question is saved as a trace: where the router sent it, what it found, the answer, the time and the cost. The web app then shows a thumbs up and down under each answer, and the rating is saved with the trace.

@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from typing import Literal
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
@@ -15,8 +15,7 @@ APP_DIR_PATH = Path(__file__).resolve().parents[1]
 QUERY_ROUTER_PROMPT = APP_DIR_PATH / "prompts" / "query_router.md"
 
 class RouteDecision(BaseModel):
-    route: Literal["rag", "hr_sql", "chitchat"]
-    reasoning: str = Field(description="Give a simple reason on why this route was chosen")
+    route: Literal["rag", "hr_sql", "own_record", "chitchat", "change"]
 
 class QueryRouter:
     def __init__(self):

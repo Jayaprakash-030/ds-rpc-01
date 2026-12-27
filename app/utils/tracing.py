@@ -16,6 +16,8 @@ from langchain_core.tracers.context import register_configure_hook
 from langfuse import Langfuse, propagate_attributes
 from langfuse.langchain import CallbackHandler
 
+from app.utils.prompts import prompt_versions
+
 logger = logging.getLogger(__name__)
 
 # The two searches inside a document search, in plain words
@@ -25,6 +27,9 @@ STEP_NAMES = {
 }
 SEND_SECONDS = 3
 SECRET_KEY = re.compile(r"\b[sp]k-[\w*.-]{6,}")
+
+# The app reads its prompts once, when it starts, so these are read then too
+PROMPT_VERSIONS = {f"prompt_{name}": version for name, version in prompt_versions().items()}
 
 _langfuse = None  # set by start_tracing
 
@@ -85,7 +90,7 @@ class ChatTrace:
     def _start(self, question, role):
         name = "Chat question"
         with (
-            propagate_attributes(trace_name=name, tags=[f"role: {role}"]),
+            propagate_attributes(trace_name=name, tags=[f"role: {role}"], metadata=PROMPT_VERSIONS),
             _langfuse.start_as_current_observation(name=name, input=question, end_on_exit=False) as root,
         ):
             _recorder.set(_StepRecorder())

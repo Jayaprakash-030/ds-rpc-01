@@ -1,6 +1,8 @@
-"""The employees table: loading it, describing it to the AI, and running the SQL the AI writes."""
+"""The employees table: loading it, describing it to the AI, running the SQL the AI writes, and reading one's own row."""
 
 from pathlib import Path
+
+from psycopg.rows import dict_row
 
 from app.services.database import connect_hr_reader
 from app.services.sql_guard import validate_select_sql
@@ -63,3 +65,19 @@ def run_select(query: str, row_limit: int = 50):
         result = conn.execute(safe_sql)
         columns = [column.name for column in result.description]
         return [dict(zip(columns, row)) for row in result.fetchmany(row_limit)]
+
+
+# What people may see in their own record. The performance rating is left out: that is for the review with their manager.
+OWN_RECORD_SQL = """
+SELECT e.employee_id, e.full_name, e.role AS job_title, e.department, e.date_of_joining,
+       m.full_name AS manager, e.salary, e.leave_balance, e.leaves_taken, e.attendance_pct
+FROM employees e
+LEFT JOIN employees m ON m.employee_id = e.manager_id
+WHERE e.employee_id = %s
+"""
+
+
+def read_own_record(employee_id: str) -> list[dict]:
+    """One row, or none if nobody has this ID. The ID must come from the login, never from the chat."""
+    with connect_hr_reader() as conn:
+        return conn.cursor(row_factory=dict_row).execute(OWN_RECORD_SQL, [employee_id]).fetchall()
