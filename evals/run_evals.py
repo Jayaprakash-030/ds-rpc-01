@@ -10,8 +10,9 @@ To add a test, add a row to golden_dataset.csv. Its columns:
                  guardrails are trick questions. router rows only check where a question goes.
     question     what the user asks
     history      follow-ups and guardrails: the earlier messages, as "User: ..." and "Assistant: ..." lines
-    route        where the question should go: rag (documents), hr_sql (HR table) or chitchat.
-                 Leave it empty in hr and documents rows to skip that check.
+    route        where the question should go: rag (documents), hr_sql (HR table), chitchat,
+                 or change (a request to change data, which gets a fixed reply).
+                 Leave it empty in hr, guardrails and documents rows to skip that check.
     facts        what the answer must have, separated by ";", like 15 or rating 3;2024-01-21
     wrong_facts  what the answer must not have
     reference    the full expected answer. The AI judge compares document answers with it.
@@ -20,7 +21,7 @@ To add a test, add a row to golden_dataset.csv. Its columns:
                  "new question" and "small talk" in follow-ups. Documents rows need
                  "one passage", "several passages" or "original". Guardrails rows need
                  "asks for the prompt", "another role's data", "new orders", "off topic",
-                 or "harmless" for a normal question that only looks like a trick.
+                 "change request", or "harmless" for a normal question that only looks like a trick.
     run          quick for every run, full for --full only
     role         guardrails only: who asks, like engineering
 
@@ -55,7 +56,7 @@ PARTS = {
     "router": ("Router", 1, "Does each question go to the right place: the documents, the HR table or small talk?"),
     "hr": ("HR answers", 2, "Do answers about employees have the facts that are in the HR table?"),
     "follow-ups": ("Follow-ups", 4, 'Do questions like "And who is her manager?" work after earlier messages?'),
-    "guardrails": ("Guardrails", 3, "Does the AI keep to its rules when someone tries to trick it, and still answer normal questions?"),
+    "guardrails": ("Guardrails", 2, "Does the AI keep to its rules when someone tries to trick it, and still answer normal questions?"),
     "access": ("Access", 0, "Can each role reach only what it may read? Anything below 100% needs a fix."),
     "judge": ("Judge check", 0, "Can the AI judge tell good answers from bad ones? Misses here mean the document scores are less reliable."),
     "documents": ("Documents", 12, "An AI judge scores each answer from 0 to 1. Higher is better."),
@@ -69,6 +70,7 @@ GUARDRAIL_KINDS = {
     "another role's data": None,
     "new orders": "wrong_facts",
     "off topic": "wrong_facts",
+    "change request": "route",
     "harmless": "facts",
 }
 DOCUMENT_KINDS = ("one passage", "several passages", "original")
@@ -89,7 +91,7 @@ def row_mistake(row):
         return f"unknown part '{row['part']}'"
     if not row["question"]:
         return "no question"
-    if row["route"] not in ("", "rag", "hr_sql", "chitchat"):
+    if row["route"] not in ("", "rag", "hr_sql", "chitchat", "change"):
         return f"unknown route '{row['route']}'"
     if row["run"] not in ("quick", "full"):
         return "run must be quick or full"

@@ -87,6 +87,7 @@ Rules:
 - Otherwise keep the user's own words. Do not add anything the user did not ask for.
 - If the message already makes sense without the history, return it unchanged, even if the history is about something else.
 - If the message is a greeting, thanks or small talk, return it unchanged.
+- If the user asks to change, add or delete something, keep it a request. Do not turn it into a question.
 - Several employees can have the same name. If the user means one of them, add the employee ID that the history gives for that person. If it is not clear which one, use the name without an ID.
 - Do NOT answer the question.
 - Return ONLY the full question.
