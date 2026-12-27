@@ -13,7 +13,7 @@ Unstructured markdown documents, retrieved by semantic search:
 
 Use RAG when the user asks about policies, processes, reports, guidelines, or any information that would live in those documents.
 
-### B) HR employee table (handled by SQL / DuckDB)
+### B) HR employee table (handled by SQL / PostgreSQL)
 Structured employee roster data in hr_data.csv (queried with SQL), including fields such as:
 employee_id, full_name, role, department, email, location, dates, manager_id, salary, leave_balance, leaves_taken, attendance, performance_rating, last_review_date.
 

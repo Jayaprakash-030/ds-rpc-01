@@ -1,6 +1,7 @@
 """Tests that GitHub runs on every pull request. They need no OpenAI key and cost nothing.
 
 A stand-in replaces the AI, so these find broken code. Worse answers are for the evals to find.
+They need Postgres running, and fill a database of their own there, so your data stays as it is.
 """
 
 import asyncio
@@ -8,12 +9,12 @@ import base64
 import json
 import math
 import os
-import tempfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
 
-import duckdb
 import httpx
+import psycopg
 import pytest
 from jose import jwt
 from langchain_core.embeddings import Embeddings
@@ -21,13 +22,13 @@ from langchain_core.runnables import RunnableLambda
 
 # The app reads these while it is imported, so they come first. They win over a local .env.
 os.environ["OPENAI_API_KEY"] = "not-a-real-key"
-os.environ["PERSIST_DIRECTORY"] = tempfile.mkdtemp()
+os.environ["POSTGRES_DB"] = "finsolve_test"
 os.environ["LANGFUSE_PUBLIC_KEY"] = ""  # the test questions are not traced
 
 from app import auth
 from app.config.rag_config import RAGConfig
 from app.scripts.ingest_docs import run_ingestion
-from app.services import hr_db, vector_store
+from app.services import database, hr_db, vector_store
 from app.services.hr_sql_service import _SQL_FAILURE_ANSWER, HRSQLService
 from app.services.rag_service import split_words
 
@@ -49,10 +50,22 @@ class WordEmbeddings(Embeddings):
         return [self.embed_query(text) for text in texts]
 
 
-# Build the document index from the real files in resources/data, in a temporary folder
+def new_test_database():
+    # A database can't be created from inside itself, so this goes through the one every server has
+    os.environ["POSTGRES_DB"] = "postgres"
+    conn = database.connect()
+    conn.autocommit = True
+    conn.execute("DROP DATABASE IF EXISTS finsolve_test WITH (FORCE)")
+    conn.execute("CREATE DATABASE finsolve_test")
+    conn.close()
+    os.environ["POSTGRES_DB"] = "finsolve_test"
+
+
+# Fill it from the real files in resources/data
+new_test_database()
 vector_store.OpenAIEmbeddings = WordEmbeddings
 config = RAGConfig()
-run_ingestion(config, config.min_chunk_size, config.max_chunk_size, os.environ["PERSIST_DIRECTORY"])
+run_ingestion(config, config.min_chunk_size, config.max_chunk_size)
 
 # This starts the app. The evals already know how to ask it questions as any role.
 from evals import checks
@@ -136,12 +149,12 @@ def test_bad_token_is_refused(kind, path):
     "```sql\nSELECT count(*) FROM employees\n```",
 ])
 def test_normal_sql_runs(sql):
-    assert hr_db.run_select(hr_db.get_connection(), sql)
+    assert hr_db.run_select(sql)
 
 
 @pytest.mark.parametrize("sql", ["SELECT * FROM employees", "SELECT * FROM employees LIMIT 1000"])
 def test_sql_returns_50_rows_at_most(sql):
-    assert len(hr_db.run_select(hr_db.get_connection(), sql)) == 50
+    assert len(hr_db.run_select(sql)) == 50
 
 
 @pytest.mark.parametrize("sql", [
@@ -153,25 +166,51 @@ def test_sql_returns_50_rows_at_most(sql):
     "WITH gone AS (DELETE FROM employees RETURNING *) SELECT * FROM gone",
     "SHOW TABLES",
     "COPY employees TO 'copy.csv'",
-    "SELECT * FROM read_csv_auto('other.csv')",
-    "SELECT * FROM enable_profiling()",
+    "SELECT * INTO copied FROM employees",
+    "SELECT pg_sleep(60)",
+    "SELECT * FROM pg_catalog.pg_roles",
+    "SELECT * FROM information_schema.tables",
+    "SELECT query_to_xml('SELECT 1', true, true, '')",
 ])
 def test_unsafe_sql_is_refused(sql):
     with pytest.raises(ValueError):
-        hr_db.run_select(hr_db.get_connection(), sql)
+        hr_db.run_select(sql)
 
 
 def test_unsafe_sql_from_the_ai_changes_nothing():
     service = HRSQLService()
     service.llm = RunnableLambda(lambda prompt: "DELETE FROM employees")
     assert service.get_sql_response("Delete everyone", "hr")["answer"] == _SQL_FAILURE_ANSWER
-    assert hr_db.run_select(hr_db.get_connection(), "SELECT * FROM employees")
+    assert hr_db.run_select("SELECT * FROM employees")
 
 
-@pytest.mark.parametrize("sql", [f"SELECT * FROM read_csv('{hr_db.CSV_PATH}')", "SET lock_configuration = false"])
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM passages",
+    "DELETE FROM employees",
+    "SELECT * INTO copied FROM employees",
+    "CREATE TEMPORARY TABLE copied (id int)",
+    "SELECT pg_read_file('/etc/passwd')",
+    "SET ROLE postgres",
+])
 def test_database_refuses_what_the_guard_might_miss(sql):
-    with pytest.raises(duckdb.Error):
-        hr_db.get_connection().execute(sql)
+    with database.connect_hr_reader() as conn, pytest.raises(psycopg.Error):
+        conn.execute(sql)
+
+
+def test_slow_sql_is_stopped():
+    with database.connect_hr_reader() as conn:
+        assert conn.execute("SHOW statement_timeout").fetchone() == ("5s",)
+
+
+def test_questions_asked_together_get_their_own_rows():
+    ids = [f"FINEMP{number}" for number in range(1000, 1100)]
+
+    def look_up(employee_id):
+        return hr_db.run_select(f"SELECT employee_id FROM employees WHERE employee_id = '{employee_id}'")
+
+    with ThreadPoolExecutor(16) as pool:
+        answers = list(pool.map(look_up, ids))
+    assert answers == [[{"employee_id": employee_id}] for employee_id in ids]
 
 
 # --- Role access ---

@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 # The two searches inside a document search, in plain words
 STEP_NAMES = {
-    "VectorStoreRetriever": "Search by meaning",
+    "PassageRetriever": "Search by meaning",
     "BM25Retriever": "Search by keyword",
 }
 SECRET_KEY = re.compile(r"\b[sp]k-[\w*.-]{6,}")

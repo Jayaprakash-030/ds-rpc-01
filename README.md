@@ -1,6 +1,6 @@
 # DS RPC 01 — FinSolve Internal RAG Chatbot (RBAC)
 
-Internal knowledge assistant for FinSolve Technologies with role-based access control, retrieval-augmented generation, and evaluation tooling. Built with FastAPI + Next.js, Chroma vector storage, and OpenAI models through LangChain.
+Internal knowledge assistant for FinSolve Technologies with role-based access control, retrieval-augmented generation, and evaluation tooling. Built with FastAPI + Next.js, Postgres with pgvector, and OpenAI models through LangChain.
 
 ## Highlights
 - Role-based access control (RBAC) across engineering, finance, HR, marketing, and general content
@@ -10,7 +10,9 @@ Internal knowledge assistant for FinSolve Technologies with role-based access co
 ## Architecture
 - **Backend**: FastAPI service serving an authenticated `/chat` endpoint (CORS-enabled for the browser UI)
 - **Frontend**: Next.js + TypeScript app in `web/`
-- **Retrieval**: Chroma vector store + optional BM25 (hybrid)
+- **Database**: one Postgres holds the document passages with their embeddings (pgvector) and the `employees` table
+- **Retrieval**: search by meaning (pgvector) + by keyword (BM25), only in the passages the user's role may read
+- **HR questions**: the AI writes SQL, which runs as a database login that can only read `employees`
 - **LLM/Embeddings**: OpenAI via LangChain
 - **Data**: Role-scoped markdown + CSV sources under `resources/data`
 
@@ -18,7 +20,6 @@ Internal knowledge assistant for FinSolve Technologies with role-based access co
 - `app/` — FastAPI app, RAG service, and configuration
 - `web/` — Next.js + TypeScript UI
 - `resources/data/` — Source documents, organized by role
-- `chroma_db/` — Canonical production Chroma database
 - `tests/` — Tests that run on every pull request
 - `evals/` — The golden dataset, the checks and the command that runs them
 - `app/scripts/` — Ingestion and dataset generation scripts
@@ -42,6 +43,8 @@ cp .env.example .env
 Required:
 ```bash
 OPENAI_API_KEY=your_api_key_here
+POSTGRES_PASSWORD=choose_a_password
+HR_READER_PASSWORD=choose_another_password
 JWT_SECRET_KEY=replace_with_a_long_random_secret
 AUTH_USERS_JSON=[{"username":"Tony","password_hash":"<bcrypt-hash>","role":"engineering"}]
 ```
@@ -49,15 +52,18 @@ AUTH_USERS_JSON=[{"username":"Tony","password_hash":"<bcrypt-hash>","role":"engi
 Optional / frontend-related:
 - `CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000` — browser origins allowed to call the API
 - `NEXT_PUBLIC_API_URL=http://localhost:8000` — URL the **browser** uses to reach the API (not a Docker-internal hostname)
+- `POSTGRES_HOST=localhost`, `POSTGRES_PORT=5432`, `POSTGRES_USER=postgres`, `POSTGRES_DB=finsolve` — change these if Postgres runs somewhere else
 - `JWT_ALGORITHM=HS256`
 - `ACCESS_TOKEN_EXPIRE_MINUTES=30`
 - `LANGFUSE_*` — see [Tracing](#tracing)
 
-### 3) Ingest docs (build the vector DB)
+### 3) Start Postgres and load the data
+With Docker running:
 ```bash
+docker compose up -d --wait db
 python app/scripts/ingest_docs.py
 ```
-This rebuilds the production database under `chroma_db/`.
+The script creates the tables and fills them from `resources/data`. Run it again whenever a file there changes; a running backend uses the new data right away.
 
 ### 4) Start the backend
 ```bash
@@ -78,6 +84,8 @@ Open the UI at `http://localhost:3000`. The app should call the API at `NEXT_PUB
 pip install pytest
 pytest tests
 ```
+Postgres has to be running. The tests fill a database of their own (`finsolve_test`), so your data stays as it is.
+
 GitHub runs these on every pull request (`.github/workflows/tests.yml`). They check that the app starts, that login and tokens work, that unsafe SQL is refused, that each role reaches only its own data, and that ratings are saved on the right question. They need no OpenAI key.
 
 ## Evaluation
@@ -114,7 +122,7 @@ Without the keys, nothing is saved and the buttons stay hidden. Evals are never 
 ## API endpoints
 - `POST /login` — exchange Basic credentials for a JWT
 - `GET /health` — liveness
-- `GET /ready` — readiness (API key + vector store)
+- `GET /ready` — readiness (API key + data in Postgres)
 - `GET /test` — authenticated bearer-token check
 - `POST /chat` — authenticated role-aware RAG response (JSON)
 - `POST /chat/stream` — same chat flow over SSE (`token` / `sources` / `done` / `error`)
@@ -127,7 +135,7 @@ Production RAG defaults live in `app/config/rag_config.py`:
 - `hybrid_weight`
 
 ## Docker
-Build and run backend + Next.js frontend:
+Build and run Postgres, the backend and the Next.js frontend. Load the data first (step 3 above):
 ```bash
 docker compose up --build
 ```
@@ -139,5 +147,6 @@ docker compose up --build
 The Next.js image expects `output: 'standalone'` in `web/next.config` (see `web/Dockerfile`).
 
 ## Notes
-- Local and container deployments both use the canonical `chroma_db/` database.
+- `docker compose down` keeps the data. `docker compose down -v` deletes it.
+- Postgres takes its password from `.env` only the first time it starts. To change it later, delete the data and load it again.
 - The RAG prompt and RBAC filtering are implemented in `app/services/rag_service.py`.

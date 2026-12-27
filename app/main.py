@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
 from typing import List
@@ -28,7 +29,10 @@ from app.auth import (
     read_feedback_token,
 )
 from app.config.rag_config import RAGConfig
+from app.services.database import count_rows
 from app.services.rag_service import RAGService
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CORS_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
 
@@ -133,24 +137,13 @@ def ready():
         raise HTTPException(status_code=503, detail="OPENAI API KEY is not set")
 
     try:
-        db_dir = Path(rag_service.vm.persist_directory)
-        if not db_dir.is_dir():
-            raise HTTPException(status_code=503, detail=f"persist directory missing: {db_dir}")
-        ids = rag_service.vectorstore.get(include=[])["ids"]
-        if not ids:
-            raise HTTPException(status_code=503, detail="vector store is empty")
-        return {
-            "status": "ready",
-            "persist_directory": str(db_dir),
-            "chunk_count": len(ids),
-        }
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=f"vector store not ready: {exc}",
-        ) from exc
+        passages, employees = count_rows()
+    except Exception:
+        logger.exception("The database isn't ready")
+        raise HTTPException(status_code=503, detail="The database can't be reached, or it has no tables yet")
+    if not passages or not employees:
+        raise HTTPException(status_code=503, detail="The database is empty")
+    return {"status": "ready", "chunk_count": passages, "employee_count": employees}
 
 # Protected test endpoint
 @app.get("/test")

@@ -1,4 +1,19 @@
 services:
+  db:
+    image: pgvector/pgvector:pg17
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"  # only this computer can reach it
+    environment:
+      - POSTGRES_DB=finsolve
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Add POSTGRES_PASSWORD to .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data  # keeps the data when the container is replaced
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "finsolve"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   backend:
     build:
       context: .
@@ -9,7 +24,12 @@ services:
       - .env
     environment:
       - PORT=8000
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+    depends_on:
+      db:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready')" ]
       interval: 10s
@@ -28,3 +48,6 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+
+volumes:
+  postgres_data:
