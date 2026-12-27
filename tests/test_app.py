@@ -572,6 +572,23 @@ def test_report_shows_what_changed_since_a_question_was_right(router_prompt):
     assert history["prompt query_router"].nunique() == 3
 
 
+def test_report_shows_when_other_passages_are_loaded(router_prompt, monkeypatch):
+    first = run_evals.loaded_passages()
+    assert first.startswith(f"{len(main.rag_service.passages.all(roles=None))} (")
+    report_of(10, {"Leave?": "right"})
+    assert "- **Loaded passages:** none" in report_of(20, {"Leave?": "right"})
+
+    monkeypatch.setattr(run_evals, "loaded_passages", lambda: "3 (1a2b3c4d)")
+    assert f"- **Loaded passages:** {first} to 3 (1a2b3c4d)" in report_of(30, {"Leave?": "right"})
+
+
+def test_evals_start_without_a_database(monkeypatch):
+    monkeypatch.setenv("POSTGRES_PORT", "1")
+    assert run_evals.loaded_passages() == "unknown"
+    monkeypatch.delenv("POSTGRES_PASSWORD")
+    assert run_evals.loaded_passages() == "unknown"
+
+
 def test_failed_calls_and_crashes_keep_the_last_result(router_prompt):
     report_of(10, {"Leave?": "right"})
     report_of(20, {"Leave?": "error"})
