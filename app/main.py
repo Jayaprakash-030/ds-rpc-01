@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import secrets
 from contextlib import asynccontextmanager
 from typing import List
 from pathlib import Path
@@ -30,12 +31,26 @@ from app.auth import (
     read_feedback_token,
 )
 from app.config.rag_config import RAGConfig
-from app.services.database import count_rows
+from app.services.database import count_question, count_rows
 from app.services.rag_service import RAGService
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_CORS_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
+
+# How many questions all users together may ask in a day. Empty means no limit, and 0 pauses the chat.
+DAILY_QUESTION_LIMIT = int(os.getenv("DAILY_QUESTION_LIMIT") or -1)
+
+# The buttons on the login page that let a visitor try each role without a password.
+# The visitor becomes this employee of the sample data, so "my leave balance" has an answer. Nobody there is c-level.
+DEMO_LOGIN = os.getenv("DEMO_LOGIN", "").lower() == "true"
+DEMO_EMPLOYEES = {
+    "engineering": ("FINEMP1024", "Reyansh Mehta"),
+    "finance": ("FINEMP1079", "Krishna Iyer"),
+    "marketing": ("FINEMP1007", "Prisha Mehta"),
+    "hr": ("FINEMP1055", "Aditya Saxena"),
+    "c-level": (None, "Demo visitor"),
+}
 
 def rate_limit_key(request:Request):
     auth = request.headers.get("Authorization", "")
@@ -62,7 +77,7 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Browser CORS for the Next.js app (web/). Comma-separated origins via CORS_ORIGINS.
 cors_origins = [
-    origin.strip()
+    origin.strip().rstrip("/")
     for origin in os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",")
     if origin.strip()
 ]
@@ -129,6 +144,32 @@ def login(request:Request, user=Depends(authenticate)):
         "token_type": "bearer"
     }
 
+class DemoLoginRequest(BaseModel):
+    role: str
+
+
+@app.get("/demo")
+def demo():
+    """The roles that can be tried without a password. The web app shows a button for each."""
+    return {"roles": list(DEMO_EMPLOYEES) if DEMO_LOGIN else []}
+
+
+@app.post("/demo/login")
+@limiter.limit("10/minute")
+def demo_login(request: Request, demo_user: DemoLoginRequest):
+    if not DEMO_LOGIN or demo_user.role not in DEMO_EMPLOYEES:
+        raise HTTPException(status_code=403, detail="This role can't be tried without a password.")
+    # Every visitor gets a name of their own, so nobody can rate someone else's answers
+    username = f"demo-{secrets.token_hex(8)}"
+    employee_id, name = DEMO_EMPLOYEES[demo_user.role]
+    return {
+        "access_token": create_access_token(username, demo_user.role, employee_id),
+        "token_type": "bearer",
+        "role": demo_user.role,
+        "name": name,
+    }
+
+
 @app.get("/health")
 def health():
     return {"status":"ok"}
@@ -190,7 +231,26 @@ def check_message(text: str):
 def choose_route(message: ChatRequest) -> tuple[str, str]:
     # A follow-up like "And her manager?" becomes a full question before anything reads it
     question = rag_service.standalone_question(message.message, message.history)
+    # A document search needs the question's embedding, so OpenAI makes it while the router is choosing.
+    # The other routes don't use it, which wastes a call that costs almost nothing.
+    rag_service.passages.start_embedding(question)
     return question, query_router.getroute(query=question)["route"]
+
+
+def check_daily_limit():
+    """Count the question, or refuse it before any AI call once today's limit is reached."""
+    if DAILY_QUESTION_LIMIT < 0:
+        return
+    try:
+        counted = count_question(DAILY_QUESTION_LIMIT)
+    except Exception:
+        logger.exception("Question failed")
+        raise HTTPException(status_code=503, detail="Chat service temporarily unavailable. Please try again.")
+    if not counted:
+        raise HTTPException(
+            status_code=429,
+            detail="All questions for today have been used. The chat opens again at midnight UTC.",
+        )
 
 
 # Protected production chat endpoint
@@ -204,6 +264,7 @@ def query(
 
     check_message(message.message)
 
+    check_daily_limit()
     trace = ChatTrace(message.message, user["role"])
     response = trace.run(answer_question, message, user)
     trace.finish(response["answer"])
@@ -230,6 +291,7 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
         except HTTPException:
             raise
         except Exception:
+            logger.exception("Question failed")
             raise HTTPException(status_code=503,
                 detail="Chat service temporarily unavailable. Please try again.")
 
@@ -250,6 +312,7 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
         except HTTPException:
             raise
         except Exception:
+            logger.exception("Question failed")
             raise HTTPException(status_code=503,
             detail="Chat service is temporarily unavailable. Please try again")
         return {
@@ -274,6 +337,7 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
         try:
             result = chitchat_service.get_response(question)
         except Exception:
+            logger.exception("Question failed")
             raise HTTPException(
                 status_code=503,
                 detail="Chat service temporarily unavailable. Please try again.",
@@ -298,10 +362,12 @@ def query_stream(
 ):
     check_message(message.message)
 
+    check_daily_limit()
     trace = ChatTrace(message.message, user["role"])
     try:
         question, route = trace.run(choose_route, message)
     except Exception:
+        logger.exception("Question failed")
         raise HTTPException(
             status_code=503,
             detail="Chat service temporarily unavailable. Please try again.",
@@ -343,6 +409,8 @@ def query_stream(
         except PermissionError as exc:
             yield _sse("error", {"detail": str(exc)})
         except Exception:
+            # The answer has already started, so only the log can tell that it broke off
+            logger.exception("Question failed")
             yield _sse(
                 "error",
                 {"detail": "Chat service temporarily unavailable. Please try again."},

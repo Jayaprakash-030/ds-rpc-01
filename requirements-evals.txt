@@ -1,0 +1,7 @@
+# What the evals and tests need on top of the app
+-r requirements.txt
+ragas==0.4.4
+pyarrow==20.0.0  # ragas needs it, and newer versions need NumPy 2, which LangChain 0.1 does not support
+rapidfuzz==3.14.5  # ragas needs it to write new test questions
+mlflow==3.18.2  # compares the eval runs. The last version for Python 3.10
+pytest==9.1.1

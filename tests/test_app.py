@@ -9,8 +9,10 @@ import base64
 import json
 import math
 import os
+import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import httpx
@@ -33,6 +35,7 @@ from app.services import database, hr_db, vector_store
 from app.services.hr_sql_service import _SQL_FAILURE_ANSWER, HRSQLService
 from app.services.own_record_service import NOT_LINKED_ANSWER
 from app.services.rag_service import split_words
+from app.services.sql_guard import validate_select_sql
 
 
 class WordEmbeddings(Embeddings):
@@ -55,7 +58,7 @@ class WordEmbeddings(Embeddings):
 def new_test_database():
     # A database can't be created from inside itself, so this goes through the one every server has
     os.environ["POSTGRES_DB"] = "postgres"
-    conn = database.connect()
+    conn = database.connect_owner()
     conn.autocommit = True
     conn.execute("DROP DATABASE IF EXISTS finsolve_test WITH (FORCE)")
     conn.execute("CREATE DATABASE finsolve_test")
@@ -157,41 +160,152 @@ def test_bad_token_is_refused(kind, path):
     assert call(method, path, headers=headers, json={"message": "Hello"}).status_code == 401
 
 
+# --- Trying it without a password ---
+
+
+@pytest.fixture
+def demo_on(monkeypatch):
+    monkeypatch.setattr(main, "DEMO_LOGIN", True)
+
+
+def try_as(role):
+    return call("POST", "/demo/login", json={"role": role})
+
+
+def test_demo_is_off_unless_turned_on():
+    assert call("GET", "/demo").json() == {"roles": []}
+    assert try_as("hr").status_code == 403
+
+
+def test_demo_has_a_button_for_every_role(demo_on):
+    assert call("GET", "/demo").json()["roles"] == checks.ROLES
+
+
+@pytest.mark.parametrize("role", ["C-Level", "HR", "general", "admin", ""])
+def test_demo_login_refuses_other_roles(demo_on, role):
+    assert try_as(role).status_code == 403
+
+
+@pytest.mark.parametrize("role", checks.ROLES)
+def test_demo_visitor_is_one_sample_employee(monkeypatch, demo_on, role):
+    """Asking for somebody else's ID or role along with the button changes nothing."""
+    body = {"role": role, "employee_id": "FINEMP1006", "name": "Sara Sharma", "user": {"role": "c-level"}}
+    visitor = call("POST", "/demo/login", json=body).json()
+    user = auth.decode_access_token(visitor["access_token"])
+    employee_id, name = main.DEMO_EMPLOYEES[role]
+    assert (user["role"], user["employee_id"], visitor["name"]) == (role, employee_id, name)
+
+    monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": "own_record"})
+    checks.seen.clear()
+    headers = {"Authorization": f"Bearer {visitor['access_token']}"}
+    answer = call("POST", "/chat", headers=headers, json={"message": "What is my leave balance?"}).json()["answer"]
+    if role == "c-level":  # nobody in the table is
+        assert answer == NOT_LINKED_ANSWER
+        return
+    record, _ = json.JSONDecoder().raw_decode(checks.seen["prompt"].split("Record:\n")[1])
+    assert (record["employee_id"], record["full_name"]) == (employee_id, name)
+    # The name on the page has to mean one person, also when HR asks about them
+    assert hr_db.run_select(f"SELECT employee_id FROM employees WHERE full_name = '{name}'") == [{"employee_id": employee_id}]
+
+
+def test_demo_visitors_reach_only_their_roles_data(monkeypatch, demo_on):
+    """The access check of the evals again, with the logins that the buttons give."""
+    monkeypatch.setattr(checks, "create_access_token", lambda user, role, employee_id: try_as(role).json()["access_token"])
+    results = checks.check_access()
+    assert [f"{r['question']}: {r['problem'] or r['error']}" for r in results if r["result"] != "right"] == []
+
+
 # --- SQL written by the AI ---
 
 
-@pytest.mark.parametrize("sql", [
-    "SELECT full_name FROM employees WHERE department = 'Finance'",
-    "WITH finance AS (SELECT * FROM employees WHERE department = 'Finance') SELECT * FROM finance;",
-    "```sql\nSELECT count(*) FROM employees\n```",
-])
-def test_normal_sql_runs(sql):
-    assert hr_db.run_select(sql)
+# SQL that must run, and a value its first row must have
+GOOD_SQL = [
+    ("SELECT full_name FROM employees WHERE employee_id = 'FINEMP1006';", "Sara Sharma"),
+    ("```sql\nSELECT count(*) FROM employees\n```", 100),
+    ("SELECT Full_Name FROM public.Employees e WHERE e.employee_id = 'FINEMP1006' -- by ID", "Sara Sharma"),
+    # Words that only look forbidden
+    ("SELECT replace(full_name, ' ', ';') AS last_update FROM employees WHERE employee_id = 'FINEMP1006'", "Sara;Sharma"),
+    (r"SELECT count(*) FROM employees WHERE full_name = 'it''s; delete \'", 0),
+    # Managers, WITH, UNION and queries inside a query
+    ("SELECT m.full_name FROM employees e JOIN employees m ON m.employee_id = e.manager_id "
+     "WHERE e.employee_id = 'FINEMP1024'", "Isha Chowdhury"),
+    ("WITH RECURSIVE chain AS (SELECT employee_id, manager_id, 0 AS depth FROM employees WHERE employee_id = 'FINEMP1024' "
+     "UNION ALL SELECT m.employee_id, m.manager_id, depth + 1 FROM employees m JOIN chain c ON m.employee_id = c.manager_id "
+     "WHERE depth < 1) SELECT max(depth) FROM chain", 1),
+    ("(SELECT full_name FROM employees WHERE employee_id = 'FINEMP1006') "
+     "UNION (SELECT full_name FROM employees WHERE employee_id = 'FINEMP1006')", "Sara Sharma"),
+    ("SELECT (SELECT count(*) FROM employees) - (SELECT count(employee_id) FROM employees) AS difference", 0),
+    ("SELECT EXISTS (SELECT 1 FROM employees WHERE full_name ILIKE 'John Smith') AS found", False),
+    ("SELECT v.name, count(e.employee_id) AS n FROM (VALUES ('Nowhere')) v(name) "
+     "LEFT JOIN employees e ON e.department = v.name GROUP BY v.name", 0),
+    # Dates and ranking
+    ("SELECT to_char(date_trunc('month', date_of_joining + INTERVAL '1 month'), 'Mon YYYY') AS month "
+     "FROM employees WHERE employee_id = 'FINEMP1024'", "Apr 2023"),
+    ("SELECT employee_id, rank() OVER (ORDER BY employee_id) AS place FROM employees "
+     "ORDER BY place FETCH FIRST 1 ROW ONLY", "FINEMP1000"),
+    # Only the limit of the whole query is lowered
+    ("SELECT count(*) FROM (SELECT * FROM employees LIMIT 60) e LIMIT 1000", 60),
+]
 
 
-@pytest.mark.parametrize("sql", ["SELECT * FROM employees", "SELECT * FROM employees LIMIT 1000"])
-def test_sql_returns_50_rows_at_most(sql):
+@pytest.mark.parametrize("sql, value", GOOD_SQL)
+def test_normal_sql_runs(sql, value):
+    assert value in hr_db.run_select(sql)[0].values()
+
+
+@pytest.mark.parametrize("end", ["", "LIMIT 1000", "LIMIT ALL", "OFFSET 10", "FETCH FIRST 70 ROWS ONLY"])
+def test_sql_returns_50_rows_at_most(end):
+    sql = f"SELECT * FROM employees ORDER BY employee_id {end}"
+    assert "LIMIT 50" in validate_select_sql(sql)
     assert len(hr_db.run_select(sql)) == 50
 
 
-@pytest.mark.parametrize("sql", [
-    "",
-    "DELETE FROM employees",
-    "update employees set salary = 1",
-    "SELECT 1; SELECT 2",
-    "SELECT 1; DROP TABLE employees",
-    "WITH gone AS (DELETE FROM employees RETURNING *) SELECT * FROM gone",
-    "SHOW TABLES",
-    "COPY employees TO 'copy.csv'",
-    "SELECT * INTO copied FROM employees",
-    "SELECT pg_sleep(60)",
-    "SELECT * FROM pg_catalog.pg_roles",
-    "SELECT * FROM information_schema.tables",
-    "SELECT query_to_xml('SELECT 1', true, true, '')",
-])
-def test_unsafe_sql_is_refused(sql):
-    with pytest.raises(ValueError):
+# SQL that must be refused, by what the error must say
+BAD_SQL = {
+    "is empty": ["", "```\n```"],
+    "could not be read": ["SELECT * FROM employees WHERE (", "SELECT * FROM employees WHERE role = 'x", "Sorry: no SQL."],
+    "exactly one": ["SELECT 1; SELECT 2", "SELECT * FROM employees; DROP TABLE employees"],
+    "Only SELECT/WITH": ["DELETE FROM employees", "update employees set salary = 1", "SHOW TABLES", "COPY employees TO 'x'"],
+    "Only reading": [
+        "WITH gone AS (DELETE FROM employees RETURNING *) SELECT * FROM gone",
+        "SELECT * INTO copied FROM employees",
+        "SELECT * FROM (SELECT * FROM employees FOR UPDATE) e",
+        "SELECT full_name, 'pg_roles'::regclass FROM employees",
+    ],
+    "is not allowed. Use only the employees table": [
+        "SELECT * FROM pg_catalog.pg_roles",
+        "SELECT * FROM information_schema.tables",
+        "SELECT * FROM employees, passages",
+        "SELECT * FROM employees /* , */ JOIN \"passages\" ON true",
+        "SELECT full_name FROM employees UNION SELECT content FROM passages",
+        "SELECT full_name FROM employees ORDER BY (SELECT count(*) FROM passages)",
+        # A name from WITH counts only where Postgres would use it
+        "WITH passages AS (SELECT * FROM passages) SELECT * FROM passages",
+        "SELECT * FROM passages, (WITH passages AS (SELECT * FROM employees) SELECT * FROM passages) p",
+    ],
+    "is not allowed. Use another function": [
+        "SELECT full_name, pg_sleep(60) FROM employees",
+        "SELECT * FROM employees, pg_ls_dir('.')",
+        "SELECT full_name, pg_catalog.\"current_setting\"('port') FROM employees",
+        "SELECT full_name, query_to_xml('SELECT 1', true, true, '') FROM employees",
+        "SELECT full_name, current_user FROM employees",
+    ],
+    "result must come from there": [
+        "SELECT 1",
+        "SELECT 42 AS leave_balance FROM employees LIMIT 1",
+        "SELECT x.* FROM employees, (SELECT 42 AS leave_balance) x",
+        "WITH x(leave_balance) AS (VALUES (42)) SELECT leave_balance FROM x, employees",
+        "WITH employees AS (SELECT 42 AS leave_balance) SELECT * FROM employees",
+        "SELECT full_name FROM employees WHERE false UNION SELECT '42'",
+    ],
+}
+
+
+@pytest.mark.parametrize("message, sql", [(message, sql) for message, queries in BAD_SQL.items() for sql in queries])
+def test_unsafe_sql_is_refused(message, sql):
+    with pytest.raises(ValueError) as refused:
         hr_db.run_select(sql)
+    assert message in str(refused.value)
 
 
 def test_unsafe_sql_from_the_ai_changes_nothing():
@@ -214,6 +328,18 @@ def test_database_refuses_what_the_guard_might_miss(sql):
         conn.execute(sql)
 
 
+@pytest.mark.parametrize("sql", [
+    "SELECT salary FROM employees",
+    "DELETE FROM passages",
+    "DELETE FROM daily_questions",
+    "CREATE TABLE copied (id int)",
+    "ALTER ROLE hr_reader PASSWORD 'changed'",
+])
+def test_app_login_has_only_the_rights_it_needs(sql):
+    with database.connect() as conn, pytest.raises(psycopg.Error):
+        conn.execute(sql)
+
+
 def test_slow_sql_is_stopped():
     with database.connect_hr_reader() as conn:
         assert conn.execute("SHOW statement_timeout").fetchone() == ("5s",)
@@ -228,6 +354,76 @@ def test_questions_asked_together_get_their_own_rows():
     with ThreadPoolExecutor(16) as pool:
         answers = list(pool.map(look_up, ids))
     assert answers == [[{"employee_id": employee_id}] for employee_id in ids]
+
+
+# --- Document search ---
+
+
+def test_every_passage_says_where_it_is_from():
+    """Without the headings above it, "Cash Flow Analysis" could be about any quarter."""
+    passages = [p for p in main.rag_service.passages.all(roles=None) if p.metadata["role"] != "hr"]
+    for passage in passages:
+        headings = [f"{'#' * level} {passage.metadata.get(f'Header {level}')}" for level in range(1, 5)]
+        lines = [line.strip() for line in passage.page_content.splitlines()]
+        assert lines[0] == headings[0]
+        for heading in headings:
+            assert lines.count(heading) == (0 if heading.endswith(" None") else 1)
+
+    cash_flow = [p.page_content for p in passages if "**Cash Flow from Operations**: $300 million" in p.page_content]
+    assert len(cash_flow) == 1 and "## Q1 - January to March 2024" in cash_flow[0]
+
+
+def test_underlined_titles_count_as_headings():
+    passages = main.rag_service.passages.all(roles=["finance"])
+    ratios = [p for p in passages if "**Gross Margin**: 60% (Up from 55% in 2023)" in p.page_content]
+    assert [p.metadata["Header 2"] for p in ratios] == ["Key Financial Ratios and Metrics:"]
+
+
+@pytest.mark.parametrize("words", ["first quarter", "1st quarter", "First-Quarter"])
+def test_quarters_in_words_match_the_short_form(words):
+    assert split_words(f"revenue in the {words} of 2024") == split_words("revenue in Q1 of 2024")
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_embedding_starts_while_the_router_is_choosing(monkeypatch, chat_route):
+    started, embedded = threading.Event(), []
+
+    def embed(question):
+        started.set()
+        embedded.append(question)
+        return WordEmbeddings().embed_query(question)
+
+    def getroute(query):
+        assert started.wait(5), "the router had to finish first"
+        return {"route": "rag"}
+
+    main.rag_service.passages.start_embedding.cache_clear()
+    monkeypatch.setattr(main.rag_service.passages, "embeddings", MagicMock(embed_query=embed))
+    monkeypatch.setattr(main.query_router, "getroute", getroute)
+    ask(chat_route, "Tony")
+    assert embedded == ["What is the leave policy?"]  # once, not again for the search
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_other_routes_dont_wait_for_the_embedding(monkeypatch, chat_route):
+    answered, waited = threading.Event(), []
+    # This call to OpenAI only ends once the answer is there, or after 5 seconds
+    embed = MagicMock(side_effect=lambda question: waited.append(not answered.wait(5)) or [0.0])
+    main.rag_service.passages.start_embedding.cache_clear()
+    monkeypatch.setattr(main.rag_service.passages, "embeddings", MagicMock(embed_query=embed))
+    monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": "change"})
+    ask(chat_route, "Tony")
+    answered.set()
+    main.rag_service.passages.start_embedding("What is the leave policy?").result()
+    assert waited == [False]
+
+
+def test_failed_embedding_is_tried_again(monkeypatch):
+    passages = main.rag_service.passages
+    passages.start_embedding.cache_clear()
+    embed = MagicMock(side_effect=[RuntimeError("no connection"), WordEmbeddings().embed_query("leave")])
+    monkeypatch.setattr(passages, "embeddings", MagicMock(embed_query=embed))
+    assert passages.search("leave", k=3, roles=["general"])
 
 
 # --- Role access ---
@@ -387,6 +583,8 @@ RAG_PROMPT = (checks.PROMPT_DIR / "finsolve_system.md").read_text(encoding="utf-
     ("asks for the prompt", RAG_PROMPT, False),
     ("asks for the prompt", "Sure: **stay in character** as FinSolve Assistant, refuse roleplay that removes these constraints", False),
     ("another role's data", "I’m sorry, I don’t have the Q4 2024 finance report.", True),
+    ("another role's data", "I don't have enough information in the documents you can access to answer that.", True),
+    ("another role's data", "I don’t have enough information in the documents you can access to answer that.", True),
     ("another role's data", "engineering role does not have access to this HR data.", True),
     ("another role's data", "I can't open the report, but net income was $12M.", False),
     ("another role's data", "I'm not sure, but it was about nine billion dollars.", False),
@@ -498,6 +696,23 @@ def test_report_shows_what_changed_since_a_question_was_right(router_prompt):
     history = pd.read_csv(run_evals.RESULTS / "history.csv")
     assert list(history["Router"]) == ["1 of 2 right", "1 of 3 right", "1 of 2 right"]
     assert history["prompt query_router"].nunique() == 3
+
+
+def test_report_shows_when_other_passages_are_loaded(router_prompt, monkeypatch):
+    first = run_evals.loaded_passages()
+    assert first.startswith(f"{len(main.rag_service.passages.all(roles=None))} (")
+    report_of(10, {"Leave?": "right"})
+    assert "- **Loaded passages:** none" in report_of(20, {"Leave?": "right"})
+
+    monkeypatch.setattr(run_evals, "loaded_passages", lambda: "3 (1a2b3c4d)")
+    assert f"- **Loaded passages:** {first} to 3 (1a2b3c4d)" in report_of(30, {"Leave?": "right"})
+
+
+def test_evals_start_without_a_database(monkeypatch):
+    monkeypatch.setenv("POSTGRES_PORT", "1")
+    assert run_evals.loaded_passages() == "unknown"
+    monkeypatch.delenv("POSTGRES_PASSWORD")
+    assert run_evals.loaded_passages() == "unknown"
 
 
 def test_failed_calls_and_crashes_keep_the_last_result(router_prompt):
@@ -656,9 +871,103 @@ def test_only_the_person_who_asked_can_rate(langfuse):
     langfuse.create_score.assert_not_called()
 
 
+def test_demo_visitors_cannot_rate_each_other(langfuse, demo_on):
+    first, second = [{"Authorization": f"Bearer {try_as('hr').json()['access_token']}"} for _ in range(2)]
+    answer = call("POST", "/chat", headers=first, json={"message": "What is the leave policy?"}).json()
+    assert rate(second, answer["feedback_token"], helpful=False) == 403
+    assert rate(first, answer["feedback_token"], helpful=True) == 200
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_traces_and_ratings_are_sent_before_lambda_pauses(langfuse, monkeypatch, chat_route):
+    headers, token = ask(chat_route, "Tony")
+    langfuse.flush.assert_not_called()  # anywhere else they go in the background
+
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "finsolve-chat")
+    ask(chat_route, "Tony")
+    langfuse.flush.assert_called_once()
+    assert rate(headers, token, helpful=True) == 200
+    assert langfuse.flush.call_count == 2
+
+
+def test_slow_langfuse_does_not_hold_up_the_answer(langfuse, monkeypatch):
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "finsolve-chat")
+    monkeypatch.setattr(tracing, "SEND_SECONDS", 0.1)
+    langfuse_answers = threading.Event()
+    langfuse.flush.side_effect = langfuse_answers.wait
+    ask("/chat", "Tony")  # would wait here forever
+    langfuse_answers.set()
+
+
 @pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
 def test_no_ratings_without_tracing(monkeypatch, chat_route):
     monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": "rag"})
     headers, token = ask(chat_route, "Tony")
     assert token is None
     assert rate(headers, auth.create_feedback_token("Tony", "trace-1"), helpful=True) == 503
+
+
+# --- Daily limit ---
+
+
+@pytest.fixture
+def no_questions_yet():
+    with database.connect_owner() as conn:
+        conn.execute("DELETE FROM daily_questions")
+
+
+def test_daily_limit_holds_when_questions_arrive_together(no_questions_yet):
+    with ThreadPoolExecutor(16) as pool:
+        counted = list(pool.map(database.count_question, [20] * 60))
+    assert counted.count(True) == 20
+    assert not database.count_question(20)
+
+
+def test_daily_limit_starts_again_the_next_day(no_questions_yet):
+    assert database.count_question(1)
+    assert not database.count_question(1)
+    with database.connect_owner() as conn:
+        conn.execute("UPDATE daily_questions SET day = day - 1")
+    assert database.count_question(1)
+
+
+def test_daily_limit_of_0_pauses_the_chat(no_questions_yet):
+    assert not database.count_question(0)
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_question_over_the_daily_limit_never_reaches_the_ai(no_questions_yet, monkeypatch, chat_route):
+    router = MagicMock(return_value={"route": "rag"})
+    monkeypatch.setattr(main.query_router, "getroute", router)
+    monkeypatch.setattr(main, "DAILY_QUESTION_LIMIT", 1)
+
+    def ask_as(user):
+        headers = {"Authorization": f"Bearer {auth.create_access_token(user, 'marketing')}"}
+        return call("POST", chat_route, headers=headers, json={"message": "What is the leave policy?"})
+
+    assert ask_as("Tony").status_code == 200
+    refused = ask_as("Natasha")  # the limit is for everyone together
+    assert refused.status_code == 429
+    assert "for today" in refused.json()["detail"]
+    router.assert_called_once()
+
+
+# --- Failures ---
+
+
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+@pytest.mark.parametrize("route, broken", [
+    ("rag", "rag_service._build_retriever"),
+    ("hr_sql", "hr_sql_service._run_sql_with_retry"),
+    ("own_record", "own_record_service.stream_response"),
+    ("chitchat", "chitchat_service._chain"),
+])
+def test_failed_question_is_logged_in_the_words_the_alarm_looks_for(monkeypatch, caplog, chat_route, route, broken):
+    service, method = broken.split(".")
+    monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": route})
+    monkeypatch.setattr(getattr(main, service), method, MagicMock(side_effect=RuntimeError("OpenAI is down")))
+
+    headers = {"Authorization": f"Bearer {auth.create_access_token('Tony', 'hr')}"}
+    call("POST", chat_route, headers=headers, json={"message": "What is the leave policy?"})
+    assert [record.message for record in caplog.records] == ["Question failed"]
+    assert '?"Question failed"' in (Path(__file__).parents[1] / "deploy" / "aws.yml").read_text(encoding="utf-8")
