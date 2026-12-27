@@ -14,6 +14,7 @@ langchain-openai==0.1.7
 rank-bm25==0.2.2
 
 # --- Database ---
+sqlglot==30.41.0  # reads the SQL that the AI writes, so that it can be checked
 psycopg[binary]==3.3.11
 
 # --- Login ---

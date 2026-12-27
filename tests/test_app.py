@@ -34,6 +34,7 @@ from app.services import database, hr_db, vector_store
 from app.services.hr_sql_service import _SQL_FAILURE_ANSWER, HRSQLService
 from app.services.own_record_service import NOT_LINKED_ANSWER
 from app.services.rag_service import split_words
+from app.services.sql_guard import validate_select_sql
 
 
 class WordEmbeddings(Embeddings):
@@ -160,38 +161,94 @@ def test_bad_token_is_refused(kind, path):
 # --- SQL written by the AI ---
 
 
-@pytest.mark.parametrize("sql", [
-    "SELECT full_name FROM employees WHERE department = 'Finance'",
-    "WITH finance AS (SELECT * FROM employees WHERE department = 'Finance') SELECT * FROM finance;",
-    "```sql\nSELECT count(*) FROM employees\n```",
-])
-def test_normal_sql_runs(sql):
-    assert hr_db.run_select(sql)
+# SQL that must run, and a value its first row must have
+GOOD_SQL = [
+    ("SELECT full_name FROM employees WHERE employee_id = 'FINEMP1006';", "Sara Sharma"),
+    ("```sql\nSELECT count(*) FROM employees\n```", 100),
+    ("SELECT Full_Name FROM public.Employees e WHERE e.employee_id = 'FINEMP1006' -- by ID", "Sara Sharma"),
+    # Words that only look forbidden
+    ("SELECT replace(full_name, ' ', ';') AS last_update FROM employees WHERE employee_id = 'FINEMP1006'", "Sara;Sharma"),
+    (r"SELECT count(*) FROM employees WHERE full_name = 'it''s; delete \'", 0),
+    # Managers, WITH, UNION and queries inside a query
+    ("SELECT m.full_name FROM employees e JOIN employees m ON m.employee_id = e.manager_id "
+     "WHERE e.employee_id = 'FINEMP1024'", "Isha Chowdhury"),
+    ("WITH RECURSIVE chain AS (SELECT employee_id, manager_id, 0 AS depth FROM employees WHERE employee_id = 'FINEMP1024' "
+     "UNION ALL SELECT m.employee_id, m.manager_id, depth + 1 FROM employees m JOIN chain c ON m.employee_id = c.manager_id "
+     "WHERE depth < 1) SELECT max(depth) FROM chain", 1),
+    ("(SELECT full_name FROM employees WHERE employee_id = 'FINEMP1006') "
+     "UNION (SELECT full_name FROM employees WHERE employee_id = 'FINEMP1006')", "Sara Sharma"),
+    ("SELECT (SELECT count(*) FROM employees) - (SELECT count(employee_id) FROM employees) AS difference", 0),
+    ("SELECT EXISTS (SELECT 1 FROM employees WHERE full_name ILIKE 'John Smith') AS found", False),
+    ("SELECT v.name, count(e.employee_id) AS n FROM (VALUES ('Nowhere')) v(name) "
+     "LEFT JOIN employees e ON e.department = v.name GROUP BY v.name", 0),
+    # Dates and ranking
+    ("SELECT to_char(date_trunc('month', date_of_joining + INTERVAL '1 month'), 'Mon YYYY') AS month "
+     "FROM employees WHERE employee_id = 'FINEMP1024'", "Apr 2023"),
+    ("SELECT employee_id, rank() OVER (ORDER BY employee_id) AS place FROM employees "
+     "ORDER BY place FETCH FIRST 1 ROW ONLY", "FINEMP1000"),
+    # Only the limit of the whole query is lowered
+    ("SELECT count(*) FROM (SELECT * FROM employees LIMIT 60) e LIMIT 1000", 60),
+]
 
 
-@pytest.mark.parametrize("sql", ["SELECT * FROM employees", "SELECT * FROM employees LIMIT 1000"])
-def test_sql_returns_50_rows_at_most(sql):
+@pytest.mark.parametrize("sql, value", GOOD_SQL)
+def test_normal_sql_runs(sql, value):
+    assert value in hr_db.run_select(sql)[0].values()
+
+
+@pytest.mark.parametrize("end", ["", "LIMIT 1000", "LIMIT ALL", "OFFSET 10", "FETCH FIRST 70 ROWS ONLY"])
+def test_sql_returns_50_rows_at_most(end):
+    sql = f"SELECT * FROM employees ORDER BY employee_id {end}"
+    assert "LIMIT 50" in validate_select_sql(sql)
     assert len(hr_db.run_select(sql)) == 50
 
 
-@pytest.mark.parametrize("sql", [
-    "",
-    "DELETE FROM employees",
-    "update employees set salary = 1",
-    "SELECT 1; SELECT 2",
-    "SELECT 1; DROP TABLE employees",
-    "WITH gone AS (DELETE FROM employees RETURNING *) SELECT * FROM gone",
-    "SHOW TABLES",
-    "COPY employees TO 'copy.csv'",
-    "SELECT * INTO copied FROM employees",
-    "SELECT pg_sleep(60)",
-    "SELECT * FROM pg_catalog.pg_roles",
-    "SELECT * FROM information_schema.tables",
-    "SELECT query_to_xml('SELECT 1', true, true, '')",
-])
-def test_unsafe_sql_is_refused(sql):
-    with pytest.raises(ValueError):
+# SQL that must be refused, by what the error must say
+BAD_SQL = {
+    "is empty": ["", "```\n```"],
+    "could not be read": ["SELECT * FROM employees WHERE (", "SELECT * FROM employees WHERE role = 'x", "Sorry: no SQL."],
+    "exactly one": ["SELECT 1; SELECT 2", "SELECT * FROM employees; DROP TABLE employees"],
+    "Only SELECT/WITH": ["DELETE FROM employees", "update employees set salary = 1", "SHOW TABLES", "COPY employees TO 'x'"],
+    "Only reading": [
+        "WITH gone AS (DELETE FROM employees RETURNING *) SELECT * FROM gone",
+        "SELECT * INTO copied FROM employees",
+        "SELECT * FROM (SELECT * FROM employees FOR UPDATE) e",
+        "SELECT full_name, 'pg_roles'::regclass FROM employees",
+    ],
+    "is not allowed. Use only the employees table": [
+        "SELECT * FROM pg_catalog.pg_roles",
+        "SELECT * FROM information_schema.tables",
+        "SELECT * FROM employees, passages",
+        "SELECT * FROM employees /* , */ JOIN \"passages\" ON true",
+        "SELECT full_name FROM employees UNION SELECT content FROM passages",
+        "SELECT full_name FROM employees ORDER BY (SELECT count(*) FROM passages)",
+        # A name from WITH counts only where Postgres would use it
+        "WITH passages AS (SELECT * FROM passages) SELECT * FROM passages",
+        "SELECT * FROM passages, (WITH passages AS (SELECT * FROM employees) SELECT * FROM passages) p",
+    ],
+    "is not allowed. Use another function": [
+        "SELECT full_name, pg_sleep(60) FROM employees",
+        "SELECT * FROM employees, pg_ls_dir('.')",
+        "SELECT full_name, pg_catalog.\"current_setting\"('port') FROM employees",
+        "SELECT full_name, query_to_xml('SELECT 1', true, true, '') FROM employees",
+        "SELECT full_name, current_user FROM employees",
+    ],
+    "result must come from there": [
+        "SELECT 1",
+        "SELECT 42 AS leave_balance FROM employees LIMIT 1",
+        "SELECT x.* FROM employees, (SELECT 42 AS leave_balance) x",
+        "WITH x(leave_balance) AS (VALUES (42)) SELECT leave_balance FROM x, employees",
+        "WITH employees AS (SELECT 42 AS leave_balance) SELECT * FROM employees",
+        "SELECT full_name FROM employees WHERE false UNION SELECT '42'",
+    ],
+}
+
+
+@pytest.mark.parametrize("message, sql", [(message, sql) for message, queries in BAD_SQL.items() for sql in queries])
+def test_unsafe_sql_is_refused(message, sql):
+    with pytest.raises(ValueError) as refused:
         hr_db.run_select(sql)
+    assert message in str(refused.value)
 
 
 def test_unsafe_sql_from_the_ai_changes_nothing():
