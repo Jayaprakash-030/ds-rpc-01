@@ -160,6 +160,31 @@ class ChatRequest(BaseModel):
     history: List[OneChatHistory] = []
 
 
+# The answer to "Change Sara's salary". It is fixed, so no AI can claim that something was changed.
+CHANGE_REPLY = (
+    "I can't change records or submit requests, so nothing was changed. "
+    "For employee records, leave and expense claims, please use the HRMS portal. "
+    "If you also have a question, send it on its own and I'll answer it."
+)
+
+
+def stream_change_reply():
+    yield ("sources", [])
+    yield ("token", CHANGE_REPLY)
+
+
+def check_message(text: str):
+    """Refuse a message that is empty or too long before any AI call, so it costs nothing."""
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="message must not be empty")
+    limit = rag_config.max_message_chars
+    if len(text) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Your message has {len(text):,} characters. The limit is {limit:,}.",
+        )
+
+
 def choose_route(message: ChatRequest) -> tuple[str, str]:
     # A follow-up like "And her manager?" becomes a full question before anything reads it
     question = rag_service.standalone_question(message.message, message.history)
@@ -175,8 +200,7 @@ def query(
     user=Depends(authenticate_token),
 ):
 
-    if not message.message or not message.message.strip():
-        raise HTTPException(status_code=400, detail="message must not be empty")
+    check_message(message.message)
 
     trace = ChatTrace(message.message, user["role"])
     response = trace.run(answer_question, message, user)
@@ -231,6 +255,8 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
             "sources": result["sources"],
             "role": user["role"]
         }
+    elif route == "change":
+        return {"answer": CHANGE_REPLY, "sources": [], "role": user["role"]}
     else:
         # chitchat + any unexpected route: no retrieval, empty sources
         try:
@@ -258,8 +284,7 @@ def query_stream(
     message: ChatRequest,
     user=Depends(authenticate_token),
 ):
-    if not message.message or not message.message.strip():
-        raise HTTPException(status_code=400, detail="message must not be empty")
+    check_message(message.message)
 
     trace = ChatTrace(message.message, user["role"])
     try:
@@ -290,6 +315,8 @@ def query_stream(
                     query=question,
                     user_role=user["role"],
                 )
+            elif route == "change":
+                events = stream_change_reply()
             else:
                 events = chitchat_service.stream_response(question)
 

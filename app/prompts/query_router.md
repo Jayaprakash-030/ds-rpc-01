@@ -22,12 +22,18 @@ Use SQL when the user asks for facts about specific employees or workforce analy
 ### C) Normal / chitchat (no retrieval)
 Greetings, thanks, small talk, or questions unrelated to FinSolve documents or the employee table.
 
+### D) Requests to change something (fixed reply)
+The chatbot can only read. It cannot change, add or delete records, or submit anything for the user, such as a leave request or an expense claim.
+
 ## Routing labels (pick exactly one)
 - rag — needs document retrieval from the markdown resources above
 - hr_sql — needs a query against the HR employee CSV/table
 - chitchat — normal conversation; no RAG and no SQL
+- change — asks the chatbot to change, add or delete data, or to submit something for the user
 
 ## Decision rules
+- Tells the chatbot to DO a change or submit something ("Set her salary to 60000", "Apply for leave for me") → change, even if the message also asks a question
+- Asks HOW to change, apply for or submit something ("How do I update my address?") → rag
 - Leave POLICY / benefits / handbook rules → rag
 - Leave BALANCE / salary / manager / "who reports to" / named employee HR fields → hr_sql
 - Financial or marketing REPORT content → rag
@@ -38,5 +44,5 @@ Greetings, thanks, small talk, or questions unrelated to FinSolve documents or t
 
 ## Output format
 Return:
-- route: one of rag, hr_sql, chitchat
+- route: one of rag, hr_sql, chitchat, change
 - reasoning: a short explanation of why that route was chosen
