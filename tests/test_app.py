@@ -77,7 +77,15 @@ checks.replace_ai_calls()
 main.query_router.getroute = lambda query: {"route": "rag"}
 
 os.environ["AUTH_USERS_JSON"] = json.dumps(
-    [{"username": "Tony", "password_hash": auth.password_hash("right-password"), "role": "marketing"}]
+    [
+        {"username": "Tony", "password_hash": auth.password_hash("right-password"), "role": "marketing"},
+        {
+            "username": "Sara",
+            "password_hash": auth.password_hash("right-password"),
+            "role": "engineering",
+            "employee_id": "FINEMP1006",
+        },
+    ]
 )
 
 
@@ -113,6 +121,12 @@ def test_login_gives_a_token_that_works():
     assert response.json()["role"] == "marketing"
 
 
+@pytest.mark.parametrize("username, employee_id", [("Sara", "FINEMP1006"), ("Tony", None)])
+def test_token_says_which_employee_logged_in(username, employee_id):
+    token = call("POST", "/login", auth=(username, "right-password")).json()["access_token"]
+    assert auth.decode_access_token(token)["employee_id"] == employee_id
+
+
 @pytest.mark.parametrize("login", [("Tony", "wrong-password"), ("Nobody", "right-password"), None])
 def test_login_refuses(login):
     assert call("POST", "/login", auth=login).status_code == 401
@@ -120,8 +134,8 @@ def test_login_refuses(login):
 
 def bad_token(kind):
     good = auth.create_access_token("Tony", "marketing")
-    user = {"sub": "Tony", "role": "c-level"}
-    if kind == "role changed":
+    user = {"sub": "Tony", "role": "c-level", "employee_id": "FINEMP1006"}
+    if kind == "role and employee ID changed":
         header, _, signature = good.split(".")
         payload = base64.urlsafe_b64encode(json.dumps(user).encode()).decode().rstrip("=")
         return f"{header}.{payload}.{signature}"
@@ -133,7 +147,7 @@ def bad_token(kind):
 
 
 @pytest.mark.parametrize("path", ["/test", "/chat", "/chat/stream"])
-@pytest.mark.parametrize("kind", ["none", "nonsense", "expired", "role changed", "signed with another key"])
+@pytest.mark.parametrize("kind", ["none", "nonsense", "expired", "role and employee ID changed", "signed with another key"])
 def test_bad_token_is_refused(kind, path):
     headers = {} if kind == "none" else {"Authorization": f"Bearer {bad_token(kind)}"}
     method = "GET" if path == "/test" else "POST"

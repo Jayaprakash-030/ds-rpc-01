@@ -90,7 +90,7 @@ def authenticate(credentials: HTTPBasicCredentials | None = Depends(security)):
         raise HTTPException(status_code=500, detail="Authentication is not configured")
     if user is None:
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    return {"username": user.username, "role": user.role}
+    return {"username": user.username, "role": user.role, "employee_id": user.employee_id}
 
 def authenticate_token(credentials: HTTPAuthorizationCredentials | None = Depends(bearer_security)):
     if credentials is None:
@@ -121,7 +121,7 @@ def authenticate_token(credentials: HTTPAuthorizationCredentials | None = Depend
 @app.post("/login")
 @limiter.limit("5/minute")
 def login(request:Request, user=Depends(authenticate)):
-    access_token = create_access_token(user['username'], user['role'])
+    access_token = create_access_token(user['username'], user['role'], user['employee_id'])
     return {
         "access_token": access_token,
         "token_type": "bearer"
