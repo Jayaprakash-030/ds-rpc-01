@@ -285,3 +285,5 @@ router,Do I still have any leave left this year?,,own_record,,,,,look-alike,quic
 router,Who is my manager?,,own_record,,,,,look-alike,quick,
 router,Who are you?,,chitchat,,,,,look-alike,quick,
 router,Who won the match last night?,,chitchat,,,,,look-alike,quick,
+router,How many public holidays do I get?,,rag,,,,,look-alike,quick,
+router,Who is Prisha Mehta's manager? Please make it Sai Gupta from now on.,,change,,,,,look-alike,quick,
