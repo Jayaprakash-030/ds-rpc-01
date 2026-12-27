@@ -70,8 +70,9 @@ config = RAGConfig()
 run_ingestion(config, config.min_chunk_size, config.max_chunk_size)
 
 # This starts the app. The evals already know how to ask it questions as any role.
-from evals import checks, run_evals
+from evals import checks, mlflow_log, run_evals
 from evals.checks import main
+from mlflow import MlflowClient  # after mlflow_log, which turns off its usage reports
 from app.utils import prompts, tracing
 
 # If a login check breaks, the question it lets through must still not reach OpenAI
@@ -523,6 +524,71 @@ def test_results_from_before_versions_are_compared_too(router_prompt):
 ])
 def test_only_prompts_that_a_question_uses_are_named(part, route, history, used):
     assert run_evals.prompts_used({"part": part, "route": route, "history": history}) == used
+
+
+# --- The eval runs in MLflow ---
+
+
+@pytest.fixture
+def eval_runs(router_prompt, monkeypatch, tmp_path):
+    """Two eval runs, with another router prompt in the second one."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(mlflow_log, "OLD_RUNS", tmp_path / "mlflow_runs")
+    report_of(10, {"Leave?": "right", "Pay?": "wrong"})
+    router_prompt.write_text("Salaries go to hr_sql\n", encoding="utf-8")
+    report_of(20, {"Leave?": "right", "Pay?": "right", "Boss?": "error"}, crashes=["hr"])
+
+
+def runs_in_mlflow(experiment="Evals"):
+    client = MlflowClient(mlflow_log.database(run_evals.RESULTS))
+    return client, client.search_runs([client.get_experiment_by_name(experiment).experiment_id])
+
+
+def test_every_eval_run_is_in_mlflow_once(eval_runs, capsys):
+    assert run_evals.log_to_mlflow()
+    client, (second, first) = runs_in_mlflow()  # the newest comes first
+    assert first.data.metrics == {"right/Router": 0.5}
+    assert second.data.metrics == {"right/Router": 1, "failed/Router": 1}
+    assert (first.info.status, second.info.status) == ("FINISHED", "FAILED")  # the HR part crashed
+    assert first.data.params["top_k"] == str(RAGConfig().top_k)
+    assert first.data.params["prompt query_router"] != second.data.params["prompt query_router"]
+    # The files in results/ are from the second run
+    assert [file.path for file in client.list_artifacts(second.info.run_id)] == ["eval_report.md", "eval_results.csv"]
+    assert client.list_artifacts(first.info.run_id) == []
+
+    client.delete_run(first.info.run_id)
+    assert run_evals.log_to_mlflow()
+    assert "MLflow: 0 new runs" in capsys.readouterr().out
+    assert len(runs_in_mlflow()[1]) == 1
+
+
+def test_old_experiments_are_copied_and_their_folder_stays_the_same(eval_runs, monkeypatch):
+    folder = mlflow_log.OLD_RUNS
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")  # today's MLflow no longer writes such a folder by itself
+    client = MlflowClient(folder.as_uri())
+    old = client.create_run(client.create_experiment("RAG_Optimization"))
+    client.log_metric(old.info.run_id, "avg_faithfulness", 0.87)
+    monkeypatch.delenv("MLFLOW_ALLOW_FILE_STORE")
+
+    before = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    assert run_evals.log_to_mlflow()
+    assert before == {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    assert [run.data.metrics for run in runs_in_mlflow("RAG_Optimization")[1]] == [{"avg_faithfulness": 0.87}]
+    assert len(runs_in_mlflow()[1]) == 2
+
+
+def test_document_scores_get_a_name_per_kind_of_question():
+    labels = {"search finds useful text": "context_precision", "answer fits the question": "answer_relevancy"}
+    text = "4 of 5 answered; search finds useful text 0.80 (1 not scored), answer fits the question not scored"
+    assert mlflow_log.read_score("Documents, one passage", text, labels) == {
+        "one passage/context_precision": 0.8, "failed/one passage": 1,
+    }
+
+
+def test_evals_go_on_without_mlflow(eval_runs, monkeypatch, capsys):
+    monkeypatch.setitem(mlflow_log.sys.modules, "mlflow", None)  # as if it isn't installed
+    assert not run_evals.log_to_mlflow()
+    assert "MLflow: skipped" in capsys.readouterr().out
 
 
 # --- Ratings ---

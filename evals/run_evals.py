@@ -3,6 +3,7 @@
     python evals/run_evals.py              quick run
     python evals/run_evals.py --part hr    just one part
     python evals/run_evals.py --full       every document question
+    python evals/run_evals.py --mlflow     compare the runs so far in MLflow, without a new run
 
 To add a test, add a row to golden_dataset.csv. Its columns:
 
@@ -35,6 +36,7 @@ How answers are checked is in checks.py.
 
 Reports go to results/, which stays on your computer. Each one compares its questions with the last time
 they were asked, and shows which prompts changed in between. results/history.csv has one line per run.
+mlflow_log.py puts the same runs in MLflow.
 """
 
 import argparse
@@ -58,6 +60,7 @@ load_dotenv(ROOT / ".env")
 
 from app.config.rag_config import RAGConfig
 from app.utils.prompts import PROMPT_DIR, prompt_versions
+from evals import mlflow_log
 
 DATASET = ROOT / "evals" / "golden_dataset.csv"
 RESULTS = ROOT / "results"
@@ -531,11 +534,31 @@ def write_report(run, jobs, tables, crashes, file_name):
         print(f"Every question with its answer: {rows_path}")
 
 
+def log_to_mlflow():
+    """Returns True if it worked. MLflow is an extra, so a problem with it never stops the evals."""
+    if os.getenv("GITHUB_ACTIONS"):  # that machine is gone after the run, and the scores are on the run's page
+        return False
+    try:
+        titles = {title for title, _, _ in PARTS.values()}
+        labels = {label: metric for metric, (label, _) in DOCUMENT_SCORES.items()}
+        added = mlflow_log.log_runs(read_history(), RESULTS, titles, labels)
+        print(f"MLflow: {added} new run{'' if added == 1 else 's'}. To compare: python evals/run_evals.py --mlflow")
+        return True
+    except Exception as error:
+        print(f"MLflow: skipped ({one_line(error)})")
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the evals and write one report")
     parser.add_argument("--part", choices=PARTS, help="Run only this part")
     parser.add_argument("--full", action="store_true", help="Use every document question, not a sample of 10")
+    parser.add_argument("--mlflow", action="store_true", help="Only open the runs so far in MLflow, no AI calls")
     args = parser.parse_args()
+    if args.mlflow:
+        if log_to_mlflow():
+            mlflow_log.open_page(RESULTS)
+        return
     if not os.getenv("OPENAI_API_KEY"):
         sys.exit("OPENAI_API_KEY is not set. Add it to .env first.")
 
@@ -551,6 +574,7 @@ def main():
     # A small run gets its own files, so it never replaces the results of a bigger one
     file_name = "_".join(["eval", *([args.part] if args.part else []), *(["full"] if args.full else [])])
     write_report(run, jobs, tables, crashes, file_name)
+    log_to_mlflow()
 
 
 if __name__ == "__main__":
