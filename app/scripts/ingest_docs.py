@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import argparse
 from pathlib import Path
@@ -51,7 +52,8 @@ def split_markdown_documents(docs):
     final_chunks = []
 
     for doc in docs:
-        content = doc.page_content
+        # The yearly reports underline their section titles instead of marking them with "##"
+        content = re.sub(r"^(\S.*)\n-{3,}$", r"## \1", doc.page_content, flags=re.MULTILINE)
         # Extract role from the folder name (e.g., resources/data/finance/file.md -> finance)
         role = doc.metadata["source"].split("/")[-2]
 
@@ -131,6 +133,19 @@ def merge_chunks_hierarchical(chunks, min_chunk_size: int, max_chunk_size: int):
 
     return merged
 
+def add_headings(chunk):
+    """Put the headings above a passage into its text, where the search and the AI can see them.
+
+    "### Cash Flow Analysis" is in the report once per quarter. Only the headings above it say which one.
+    """
+    lines = {line.strip() for line in chunk.page_content.splitlines()}
+    headings = [f"{'#' * level} {title}" for level in range(1, 5) if (title := _header_key(chunk, level))]
+    missing = [heading for heading in headings if heading not in lines]
+    if missing:
+        chunk.page_content = "\n".join(missing) + "\n\n" + chunk.page_content
+    return chunk
+
+
 def load_hr_csv(csv_path):
     """Load the single HR CSV file."""
     loader = CSVLoader(file_path=csv_path)
@@ -161,7 +176,7 @@ def run_ingestion(config: RAGConfig, min_chunk_size: int = 1000, max_chunk_size:
         chunk_size=max_chunk_size,
         chunk_overlap=config.chunk_overlap,
     )
-    final_markdown_chunks = text_splitter.split_documents(merged_chunks)
+    final_markdown_chunks = [add_headings(chunk) for chunk in text_splitter.split_documents(merged_chunks)]
     print(f"Total recursive chunks created: {len(final_markdown_chunks)}")
 
     # HR CSV pipeline

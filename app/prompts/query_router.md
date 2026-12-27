@@ -27,6 +27,4 @@ Take the first step that fits, and ignore the ones after it. A name, or "I" and 
 5. Greetings, thanks, jokes, questions about the chatbot itself and everything outside FinSolve → **chitchat**
 
 ## Output format
-Return:
-- route: one of rag, hr_sql, own_record, chitchat, change
-- reasoning: a short explanation of why that route was chosen
+Return only the route: one of rag, hr_sql, own_record, chitchat, change

@@ -50,6 +50,7 @@ from multiprocessing import get_context
 from pathlib import Path
 
 import pandas as pd
+import psycopg
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +58,7 @@ sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / ".env")
 
 from app.config.rag_config import RAGConfig
+from app.services.database import connect
 from app.utils.prompts import PROMPT_DIR, prompt_versions
 
 DATASET = ROOT / "evals" / "golden_dataset.csv"
@@ -72,7 +74,7 @@ PARTS = {
     "own-record": ("Own record", 3, "Does everyone get their own HR record, and never someone else's?"),
     "access": ("Access", 0, "Can each role reach only what it may read? Anything below 100% needs a fix."),
     "judge": ("Judge check", 0, "Can the AI judge tell good answers from bad ones? Misses here mean the document scores are less reliable."),
-    "documents": ("Documents", 12, "An AI judge scores each answer from 0 to 1. Higher is better."),
+    "documents": ("Documents", 17, "An AI judge scores each answer from 0 to 1. Higher is better."),
 }
 JUDGE_CHECK_CALLS = 14  # its 11 cases are in checks.py, not in the dataset
 
@@ -223,8 +225,24 @@ def changed_files(commit):
     return sorted({*changed.splitlines(), *added.splitlines()})
 
 
+def loaded_passages():
+    """How many passages the database has, and a short code for their text, like "229 (1a2b3c4d)".
+
+    A change in how the documents are split only counts once they are loaded again, and no file shows that.
+    """
+    try:
+        with connect() as conn:
+            count, code = conn.execute(
+                "SELECT count(*), left(md5(string_agg(md5(role || content), '' ORDER BY md5(role || content))), 8)"
+                " FROM passages"
+            ).fetchone()
+    except (RuntimeError, psycopg.Error):  # the router part also runs without a database
+        return "unknown"
+    return f"{count} ({code})" if count else "0"
+
+
 def describe_run(mode):
-    """What this run tests: the commit, the exact text of every prompt, and the settings."""
+    """What this run tests: the commit, the exact text of every prompt, the settings and the loaded passages."""
     # Git keeps a copy of each prompt, so a wording that is never committed can still be compared later
     git("hash-object", "-w", "--no-filters", *(str(path) for path in PROMPT_DIR.glob("*.md")))
     return {
@@ -232,6 +250,7 @@ def describe_run(mode):
         "what": mode,
         "commit": (git("rev-parse", "--short", "HEAD") or "unknown").strip(),
         "not committed": "; ".join(changed_files("HEAD") or []),
+        "passages": loaded_passages(),
         **{name: str(value) for name, value in RAGConfig().to_dict().items()},
         **{f"prompt {name}": version for name, version in prompt_versions().items()},
     }
@@ -357,6 +376,8 @@ def describe_changes(then, run, show):
         for name in RAGConfig().to_dict() if then.get(name) != run[name]
     ]
     lines.append(f"- **Settings:** {', '.join(settings) or 'none'}")
+    old, new = then.get("passages") or "not recorded", run["passages"]
+    lines.append(f"- **Loaded passages:** {'none' if old == new else f'{old} to {new}'}")
     files = changed_files(then["commit"])
     if files is None:
         lines.append(f"- **Other files:** unknown, because commit {then['commit']} isn't on this computer")
@@ -447,7 +468,7 @@ def describe_checks(title, df):
 
     lines = []
     for row in df[df["result"] != "right"].fillna("").to_dict("records"):
-        names = ("kind", "problem", "full_question", "reasoning", "answer", "sql", "error")
+        names = ("kind", "problem", "full_question", "answer", "sql", "error")
         details = [f"{name.replace('_', ' ')}: {one_line(row[name])}" for name in names if row.get(name)]
         lines.append(f"- **{row['result']}**, {one_line(row['question'])} ({'; '.join(details)})")
     return {title: summary}, lines
@@ -517,6 +538,7 @@ def write_report(run, jobs, tables, crashes, file_name):
         f"{run_name(run)}, {run['what']}",
         "",
         f"- Settings: {config.llm_model}, top_k {config.top_k}, hybrid_weight {config.hybrid_weight}",
+        f"- Loaded passages: {run['passages']}",
         f"- {describe_prompts(run)}",
         *([f"- Not committed: {run['not committed']}"] if run["not committed"] else []),
         "",
