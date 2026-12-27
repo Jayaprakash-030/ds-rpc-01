@@ -65,6 +65,11 @@ Parameters:
     Type: String
     Description: The repo that may deploy, and only from its main branch
     Default: Jayaprakash-030/ds-rpc-01
+  AddGitHubSignIn:
+    Type: String
+    Description: Choose false only if IAM > Identity providers in this account already lists token.actions.githubusercontent.com
+    AllowedValues: ['true', 'false']
+    Default: 'true'
   ImageTag:
     Type: String
     Description: Leave this empty. GitHub fills it in with every deploy
@@ -72,6 +77,7 @@ Parameters:
 
 Conditions:
   HasImage: !Not [!Equals [!Ref ImageTag, '']]
+  NewGitHubSignIn: !Equals [!Ref AddGitHubSignIn, 'true']
 
 Resources:
   # --- The app: starts when a question comes in, and costs nothing while it waits ---
@@ -248,6 +254,7 @@ Resources:
 
   GitHub:
     Type: AWS::IAM::OIDCProvider
+    Condition: NewGitHubSignIn  # an account can have only one of these
     Properties:
       Url: https://token.actions.githubusercontent.com
       ClientIdList: [sts.amazonaws.com]
@@ -259,7 +266,11 @@ Resources:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal: {Federated: !Ref GitHub}
+            Principal:
+              Federated: !If
+                - NewGitHubSignIn
+                - !Ref GitHub
+                - !Sub arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
             Action: sts:AssumeRoleWithWebIdentity
             Condition:
               StringEquals:

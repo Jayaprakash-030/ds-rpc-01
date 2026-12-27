@@ -33,10 +33,10 @@ Keep a private note open while you go, for example in a password manager. The st
    It uses the `OPENAI_API_KEY` in your `.env`, and ends with "Saved ... passages and the employees table in Postgres".
 
 ## 3. AWS
-1. Open the [advanced sign-up](https://signin.aws.amazon.com/signup?request_type=register) and choose the **paid plan**. It asks for a card and a phone number, and can take up to a day to be ready.
-   - AWS's newer, shorter sign-up picks the region for you, and this setup needs N. Virginia.
-   - The free plan closes the account after 6 months. The free monthly amounts are the same on both.
-2. Sign in to the AWS console and switch the region at the top right to **US East (N. Virginia)**. Check it every time you come back: in another region, everything looks empty.
+1. Get an account that is your own, not one of an employer, and that is on the **paid plan**. The free plan closes the account after 6 months, and the free monthly amounts are the same on both.
+   - **You have an account:** sign in to the [AWS console](https://console.aws.amazon.com) as its owner (the root user) or as an administrator. If the **Cost and usage** box on the home page shows how many days are left, it's on the free plan: open [Upgrade plan](https://console.aws.amazon.com/billing/home?#/freetier/upgrade) and click **Upgrade account**. Your credits stay. An account from before July 15, 2025 doesn't have these plans, so there is nothing to upgrade.
+   - **You don't:** use the [advanced sign-up](https://signin.aws.amazon.com/signup?request_type=register) and choose the paid plan. It asks for a card and a phone number, and can take up to a day to be ready.
+2. In the console, switch the region at the top right to **US East (N. Virginia)**. Check it every time you come back: in another region, everything looks empty. If you can't choose N. Virginia, the account comes from AWS's newer, shorter sign-up, which picks the region for you. Then make a second account with the advanced sign-up above.
 3. Search for **CloudFormation** at the top and open it. Click **Create stack > With new resources (standard)**.
 4. Choose **Choose an existing template**, then **Upload a template file**, and pick `deploy/aws.yml` from the repo's folder. Click **Next**.
 5. Name the stack `finsolve-chat` and fill in the form:
@@ -49,6 +49,7 @@ Keep a private note open while you go, for example in a password manager. The st
    | ChatAppPassword, HrReaderPassword | the two passwords from step 2 |
    | JwtSecretKey | a new one, from `openssl rand -hex 32` |
    | LangfusePublicKey, LangfuseSecretKey | your Langfuse keys, or empty for no tracing and no rating buttons |
+   | AddGitHubSignIn | `true`. Only if **IAM > Identity providers** already lists `token.actions.githubusercontent.com`, choose `false` |
    | everything else | leave as it is |
 
 6. Click **Next**. At the bottom of the next page, tick **I acknowledge that this template may create IAM resources**, then **Next** and **Submit**.
