@@ -60,8 +60,11 @@ jobs:
           persist-credentials: false
       - name: Build the image
         run: docker build --provenance=false -f Dockerfile_api -t backend .
-      - name: Check that the app loads with only the packages in the image
-        run: docker run --rm -e OPENAI_API_KEY=not-a-real-key backend python -c "import app.main"
+      - name: Check that the app starts from the image alone
+        run: |
+          # As on AWS: no writing outside /tmp, and not as the root user. Without a network, a missing file can't be downloaded
+          docker run --rm --read-only --tmpfs /tmp --user 993 --network none -e OPENAI_API_KEY=not-a-real-key backend \
+            python -c "import app.main, tiktoken; tiktoken.encoding_for_model('text-embedding-3-small')"
       - name: Sign in to AWS
         if: env.DEPLOY_ROLE && github.ref == 'refs/heads/main'
         uses: aws-actions/configure-aws-credentials@v6
