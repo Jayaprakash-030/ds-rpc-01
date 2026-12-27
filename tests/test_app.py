@@ -277,6 +277,20 @@ def test_embedding_starts_while_the_router_is_choosing(monkeypatch, chat_route):
     assert embedded == ["What is the leave policy?"]  # once, not again for the search
 
 
+@pytest.mark.parametrize("chat_route", ["/chat", "/chat/stream"])
+def test_other_routes_dont_wait_for_the_embedding(monkeypatch, chat_route):
+    answered, waited = threading.Event(), []
+    # This call to OpenAI only ends once the answer is there, or after 5 seconds
+    embed = MagicMock(side_effect=lambda question: waited.append(not answered.wait(5)) or [0.0])
+    main.rag_service.passages.start_embedding.cache_clear()
+    monkeypatch.setattr(main.rag_service.passages, "embeddings", MagicMock(embed_query=embed))
+    monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": "change"})
+    ask(chat_route, "Tony")
+    answered.set()
+    main.rag_service.passages.start_embedding("What is the leave policy?").result()
+    assert waited == [False]
+
+
 def test_failed_embedding_is_tried_again(monkeypatch):
     passages = main.rag_service.passages
     passages.start_embedding.cache_clear()
