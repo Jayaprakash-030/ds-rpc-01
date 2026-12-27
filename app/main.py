@@ -41,9 +41,16 @@ DEFAULT_CORS_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
 # How many questions all users together may ask in a day. Empty means no limit, and 0 pauses the chat.
 DAILY_QUESTION_LIMIT = int(os.getenv("DAILY_QUESTION_LIMIT") or -1)
 
-# "Try as HR" and "Try as engineer" on the login page, without a password
+# The buttons on the login page that let a visitor try each role without a password.
+# The visitor becomes this employee of the sample data, so "my leave balance" has an answer. Nobody there is c-level.
 DEMO_LOGIN = os.getenv("DEMO_LOGIN", "").lower() == "true"
-DEMO_ROLES = ("hr", "engineering")
+DEMO_EMPLOYEES = {
+    "engineering": ("FINEMP1024", "Reyansh Mehta"),
+    "finance": ("FINEMP1079", "Krishna Iyer"),
+    "marketing": ("FINEMP1007", "Prisha Mehta"),
+    "hr": ("FINEMP1055", "Aditya Saxena"),
+    "c-level": (None, "Demo visitor"),
+}
 
 def rate_limit_key(request:Request):
     auth = request.headers.get("Authorization", "")
@@ -144,20 +151,22 @@ class DemoLoginRequest(BaseModel):
 @app.get("/demo")
 def demo():
     """The roles that can be tried without a password. The web app shows a button for each."""
-    return {"roles": DEMO_ROLES if DEMO_LOGIN else []}
+    return {"roles": list(DEMO_EMPLOYEES) if DEMO_LOGIN else []}
 
 
 @app.post("/demo/login")
 @limiter.limit("10/minute")
 def demo_login(request: Request, demo_user: DemoLoginRequest):
-    if not DEMO_LOGIN or demo_user.role not in DEMO_ROLES:
+    if not DEMO_LOGIN or demo_user.role not in DEMO_EMPLOYEES:
         raise HTTPException(status_code=403, detail="This role can't be tried without a password.")
     # Every visitor gets a name of their own, so nobody can rate someone else's answers
     username = f"demo-{secrets.token_hex(8)}"
+    employee_id, name = DEMO_EMPLOYEES[demo_user.role]
     return {
-        "access_token": create_access_token(username, demo_user.role),
+        "access_token": create_access_token(username, demo_user.role, employee_id),
         "token_type": "bearer",
         "role": demo_user.role,
+        "name": name,
     }
 
 

@@ -175,16 +175,42 @@ def test_demo_is_off_unless_turned_on():
     assert try_as("hr").status_code == 403
 
 
-@pytest.mark.parametrize("role", ["hr", "engineering"])
-def test_demo_login_gives_that_role(demo_on, role):
-    assert role in call("GET", "/demo").json()["roles"]
-    token = try_as(role).json()["access_token"]
-    assert call("GET", "/test", headers={"Authorization": f"Bearer {token}"}).json()["role"] == role
+def test_demo_has_a_button_for_every_role(demo_on):
+    assert call("GET", "/demo").json()["roles"] == checks.ROLES
 
 
-@pytest.mark.parametrize("role", ["c-level", "C-Level", "finance", "HR", ""])
+@pytest.mark.parametrize("role", ["C-Level", "HR", "general", "admin", ""])
 def test_demo_login_refuses_other_roles(demo_on, role):
     assert try_as(role).status_code == 403
+
+
+@pytest.mark.parametrize("role", checks.ROLES)
+def test_demo_visitor_is_one_sample_employee(monkeypatch, demo_on, role):
+    """Asking for somebody else's ID or role along with the button changes nothing."""
+    body = {"role": role, "employee_id": "FINEMP1006", "name": "Sara Sharma", "user": {"role": "c-level"}}
+    visitor = call("POST", "/demo/login", json=body).json()
+    user = auth.decode_access_token(visitor["access_token"])
+    employee_id, name = main.DEMO_EMPLOYEES[role]
+    assert (user["role"], user["employee_id"], visitor["name"]) == (role, employee_id, name)
+
+    monkeypatch.setattr(main.query_router, "getroute", lambda query: {"route": "own_record"})
+    checks.seen.clear()
+    headers = {"Authorization": f"Bearer {visitor['access_token']}"}
+    answer = call("POST", "/chat", headers=headers, json={"message": "What is my leave balance?"}).json()["answer"]
+    if role == "c-level":  # nobody in the table is
+        assert answer == NOT_LINKED_ANSWER
+        return
+    record, _ = json.JSONDecoder().raw_decode(checks.seen["prompt"].split("Record:\n")[1])
+    assert (record["employee_id"], record["full_name"]) == (employee_id, name)
+    # The name on the page has to mean one person, also when HR asks about them
+    assert len(hr_db.run_select(f"SELECT 1 FROM employees WHERE full_name = '{name}'")) == 1
+
+
+def test_demo_visitors_reach_only_their_roles_data(monkeypatch, demo_on):
+    """The access check of the evals again, with the logins that the buttons give."""
+    monkeypatch.setattr(checks, "create_access_token", lambda user, role, employee_id: try_as(role).json()["access_token"])
+    results = checks.check_access()
+    assert [f"{r['question']}: {r['problem'] or r['error']}" for r in results if r["result"] != "right"] == []
 
 
 # --- SQL written by the AI ---

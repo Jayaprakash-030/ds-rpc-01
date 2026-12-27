@@ -1,6 +1,7 @@
 import type {
   ChatRequest,
   ChatResponse,
+  DemoLoginResponse,
   DemoResponse,
   FeedbackRequest,
   LoginResponse,
@@ -142,7 +143,7 @@ export async function fetchDemoRoles(): Promise<string[]> {
   return (await parseJson<DemoResponse>(response)).roles;
 }
 
-export async function demoLogin(role: string): Promise<LoginResponse> {
+export async function demoLogin(role: string): Promise<DemoLoginResponse> {
   const response = await fetchWithTimeout(`${getApiBaseUrl()}/demo/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -155,7 +156,7 @@ export async function demoLogin(role: string): Promise<LoginResponse> {
       response.status,
     );
   }
-  return parseJson<LoginResponse>(response);
+  return parseJson<DemoLoginResponse>(response);
 }
 
 export async function fetchProfile(

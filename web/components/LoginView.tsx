@@ -9,12 +9,8 @@ import {
   login,
 } from "@/lib/api";
 import { saveSession } from "@/lib/auth";
+import { roleInfo } from "@/lib/roles";
 import type { AuthSession } from "@/lib/types";
-
-const DEMO_BUTTONS: Record<string, string> = {
-  hr: "Try as HR",
-  engineering: "Try as engineer",
-};
 
 interface LoginViewProps {
   onSuccess: (session: AuthSession) => void;
@@ -46,10 +42,10 @@ export function LoginView({ onSuccess }: LoginViewProps) {
     setLoading(true);
     setError(null);
     try {
-      const { access_token } = await demoLogin(role);
+      const { access_token, name } = await demoLogin(role);
       const session: AuthSession = {
         accessToken: access_token,
-        username: "Demo visitor",
+        username: name,
         role,
       };
       saveSession(session);
@@ -96,7 +92,8 @@ export function LoginView({ onSuccess }: LoginViewProps) {
           <p className="brand-mark">FinSolve</p>
           <h1>Secure Chat</h1>
           <p className="login-lede">
-            Internal RBAC assistant for portfolio and job-description knowledge.
+            Ask about the company’s documents and HR data. You only get answers
+            your role may see.
           </p>
         </header>
 
@@ -107,21 +104,27 @@ export function LoginView({ onSuccess }: LoginViewProps) {
         ) : null}
 
         {demoRoles.length > 0 ? (
-          <section className="login-demo" aria-label="Try it without a password">
+          <section className="login-demo" aria-labelledby="demo-title">
+            <h2 id="demo-title">Try it without a password</h2>
+            <p>
+              Pick a role, ask a question, then ask the same one in another
+              role. The answer depends on what that role may see.
+            </p>
             {demoRoles.map((role) => (
               <button
                 key={role}
                 type="button"
-                className="btn-primary"
+                className="btn-ghost btn-role"
                 disabled={loading}
                 onClick={() => void handleDemo(role)}
               >
-                {DEMO_BUTTONS[role] ?? `Try as ${role}`}
+                <span>{roleInfo(role).label}</span>
+                <small>{roleInfo(role).sees}</small>
               </button>
             ))}
             <p>
-              Ask both the same question, like “What is the average salary in
-              Sales?”, and compare the answers.
+              Every role can also read the employee handbook. The company and
+              its people are made up.
             </p>
           </section>
         ) : null}
