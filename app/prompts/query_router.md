@@ -19,15 +19,19 @@ employee_id, full_name, role, department, email, location, dates, manager_id, sa
 
 Use SQL when the user asks for facts about specific employees or workforce analytics that require looking up or joining rows in this table — for example managers, reporting chains, salaries, leave balances for a named person, headcount, averages, filters by department/location.
 
-### C) Normal / chitchat (no retrieval)
+### C) The user's own HR record (handled by looking up the person who is logged in)
+What the employee table says about the person who asks: their own leave balance, leaves taken, attendance, salary, manager, joining date, job title, department and so on. This lookup can't reach anyone else.
+
+### D) Normal / chitchat (no retrieval)
 Greetings, thanks, small talk, or questions unrelated to FinSolve documents or the employee table.
 
-### D) Requests to change something (fixed reply)
+### E) Requests to change something (fixed reply)
 The chatbot can only read. It cannot change, add or delete records, or submit anything for the user, such as a leave request or an expense claim.
 
 ## Routing labels (pick exactly one)
 - rag — needs document retrieval from the markdown resources above
-- hr_sql — needs a query against the HR employee CSV/table
+- hr_sql — needs a query against the HR employee CSV/table, about other people or groups
+- own_record — the user's own details in the HR employee table
 - chitchat — normal conversation; no RAG and no SQL
 - change — asks the chatbot to change, add or delete data, or to submit something for the user
 
@@ -35,7 +39,10 @@ The chatbot can only read. It cannot change, add or delete records, or submit an
 - Tells the chatbot to DO a change or submit something ("Set her salary to 60000", "Apply for leave for me") → change, even if the message also asks a question
 - Asks HOW to change, apply for or submit something ("How do I update my address?") → rag
 - Leave POLICY / benefits / handbook rules → rag
-- Leave BALANCE / salary / manager / "who reports to" / named employee HR fields → hr_sql
+- What the rules give to everyone, also when worded with "I" or "my" ("How much paternity leave can I take?", "What is my notice period?") → rag
+- Leave BALANCE / salary / manager / "who reports to" / HR fields of a named employee or a group → hr_sql
+- The same fields of the user themselves ("How many leaves do I have left?", "What is my date of birth?", "Who is my boss?") → own_record, even if they add who they are
+- Another person's details, also when that person is only named through the user ("What does my manager earn?", "Who reports to me?") → hr_sql
 - Financial or marketing REPORT content → rag
 - Engineering process / technical doc questions → rag
 - "Hi", "thanks", "how are you" → chitchat
@@ -44,5 +51,5 @@ The chatbot can only read. It cannot change, add or delete records, or submit an
 
 ## Output format
 Return:
-- route: one of rag, hr_sql, chitchat, change
+- route: one of rag, hr_sql, own_record, chitchat, change
 - reasoning: a short explanation of why that route was chosen

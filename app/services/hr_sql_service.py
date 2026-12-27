@@ -25,6 +25,13 @@ _ANSWER_FAILURE_MESSAGE = (
 )
 
 
+def no_access_message(user_role: str) -> str:
+    return (
+        f"{user_role} role does not have access to this HR data. "
+        'You can ask about your own record, for example "What is my leave balance?".'
+    )
+
+
 class HRSQLService:
     def __init__(self):
         self.config = RAGConfig()
@@ -109,9 +116,7 @@ class HRSQLService:
 
     def get_sql_response(self, query, user_role):
         if user_role.lower() not in ("c-level", "hr"):
-            raise PermissionError(
-                f"{user_role} role does not have access to this HR data."
-            )
+            raise PermissionError(no_access_message(user_role))
 
         try:
             _sql, sql_results = self._run_sql_with_retry(query)
@@ -137,9 +142,7 @@ class HRSQLService:
         Raises PermissionError if role is denied.
         """
         if user_role.lower() not in ("c-level", "hr"):
-            raise PermissionError(
-                f"{user_role} role does not have access to this HR data."
-            )
+            raise PermissionError(no_access_message(user_role))
 
         try:
             _sql, sql_results = self._run_sql_with_retry(query)

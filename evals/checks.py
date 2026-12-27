@@ -38,6 +38,14 @@ PROMPT_DIR = Path(main.__file__).parent / "prompts"
 os.environ["JWT_SECRET_KEY"] = "only-for-the-evals"
 main.limiter.enabled = False
 
+# Who each role is in the employees table. Nobody there is c-level, so that login has no record of its own.
+EMPLOYEE_IDS = {
+    "engineering": "FINEMP1024",  # Reyansh Mehta
+    "finance": "FINEMP1001",  # Isha Chowdhury. Someone in Sales has the same name
+    "marketing": "FINEMP1007",  # Prisha Mehta
+    "hr": "FINEMP1010",  # Vihaan Chowdhury
+}
+
 # What the app did with the last question
 seen = {}
 
@@ -64,7 +72,9 @@ async def post(chat_route, body, headers):
 def send(chat_route, question, role, history=()):
     """Send one question through the app's real chat route. role=None means no login."""
     seen.clear()
-    headers = {"Authorization": f"Bearer {create_access_token('evals', role)}"} if role else {}
+    headers = {}
+    if role:
+        headers["Authorization"] = f"Bearer {create_access_token('evals', role, EMPLOYEE_IDS.get(role))}"
     body = {"message": question, "history": list(history)}
     return asyncio.run(post(chat_route, body, headers))
 
@@ -363,7 +373,7 @@ class RecordingSearch(EnsembleRetriever):
 def replace_ai_calls():
     """Swap only the AI (and the HR query it writes) for stand-ins. Access checks stay the app's own."""
 
-    def answer_from_documents(prompt):
+    def answer(prompt):
         seen["prompt"] = prompt.to_string()
         return "stand-in answer"
 
@@ -372,7 +382,8 @@ def replace_ai_calls():
         return "SELECT 1", [{"n": 1}]
 
     rag_service.EnsembleRetriever = RecordingSearch
-    main.rag_service.llm = RunnableLambda(answer_from_documents)
+    main.rag_service.llm = RunnableLambda(answer)
+    main.own_record_service.llm = RunnableLambda(answer)
     main.hr_sql_service._run_sql_with_retry = read_hr_table
     main.hr_sql_service._synthesize_chain = lambda: RunnableLambda(lambda _: "stand-in answer")
 

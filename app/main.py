@@ -19,7 +19,8 @@ load_dotenv(dotenv_path=env_path)
 
 from app.utils.query_router import QueryRouter
 from app.utils.tracing import ChatTrace, save_feedback, start_tracing, stop_tracing
-from app.services.hr_sql_service import HRSQLService
+from app.services.hr_sql_service import HRSQLService, no_access_message
+from app.services.own_record_service import OwnRecordService
 from app.services.chitchat_service import ChitchatService
 from app.auth import (
     authenticate_user,
@@ -51,7 +52,7 @@ limiter=Limiter(key_func=rate_limit_key) # get_remote_address can be the default
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    start_tracing(rag_service.llm, hr_sql_service.llm, chitchat_service.llm)
+    start_tracing(rag_service.llm, hr_sql_service.llm, own_record_service.llm, chitchat_service.llm)
     yield
     stop_tracing()
 
@@ -78,6 +79,7 @@ rag_config = RAGConfig()
 rag_service = RAGService(config=rag_config)
 query_router = QueryRouter()
 hr_sql_service = HRSQLService()
+own_record_service = OwnRecordService(config=rag_config)
 chitchat_service = ChitchatService(config=rag_config)
 
 # Authentication dependency
@@ -255,6 +257,16 @@ def answer_question(message: ChatRequest, user: dict) -> dict:
             "sources": result["sources"],
             "role": user["role"]
         }
+    elif route == "own_record":
+        try:
+            result = own_record_service.get_response(question, user["employee_id"])
+        except Exception:
+            logger.exception("Question failed")
+            raise HTTPException(
+                status_code=503,
+                detail="Chat service temporarily unavailable. Please try again.",
+            )
+        return {**result, "role": user["role"]}
     elif route == "change":
         return {"answer": CHANGE_REPLY, "sources": [], "role": user["role"]}
     else:
@@ -297,7 +309,7 @@ def query_stream(
 
     # Fail closed before opening the stream when possible
     if route == "hr_sql" and user["role"].lower() not in ("c-level", "hr"):
-        denied = f"{user['role']} role does not have access to this HR data."
+        denied = no_access_message(user["role"])
         trace.finish(error=denied)
         raise HTTPException(status_code=403, detail=denied)
 
@@ -315,6 +327,8 @@ def query_stream(
                     query=question,
                     user_role=user["role"],
                 )
+            elif route == "own_record":
+                events = own_record_service.stream_response(question, user["employee_id"])
             elif route == "change":
                 events = stream_change_reply()
             else:
