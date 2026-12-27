@@ -20,9 +20,13 @@ node_modules/
 # Eval reports
 results/
 
-# The data folders from before Postgres
+# Data left behind by older versions (Chroma, DuckDB and the MLflow runs)
 chroma_db/
 hr_db/
+vector_db/
+resources/vectorstore/
+mlflow_runs/
+mlflow.db
 
 # Computer and editor
 .DS_Store
