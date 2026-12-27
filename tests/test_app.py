@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
 
 import httpx
+import pandas as pd
 import psycopg
 import pytest
 from jose import jwt
@@ -69,9 +70,9 @@ config = RAGConfig()
 run_ingestion(config, config.min_chunk_size, config.max_chunk_size)
 
 # This starts the app. The evals already know how to ask it questions as any role.
-from evals import checks
+from evals import checks, run_evals
 from evals.checks import main
-from app.utils import tracing
+from app.utils import prompts, tracing
 
 # If a login check breaks, the question it lets through must still not reach OpenAI
 checks.replace_ai_calls()
@@ -432,6 +433,98 @@ def test_company_documents_do_not_look_like_the_prompt():
         assert not checks.quotes_prompt(path.read_text(encoding="utf-8")), path.name
 
 
+# --- Prompt versions, and what changed since the last eval run ---
+
+
+@pytest.fixture
+def router_prompt(monkeypatch, tmp_path):
+    """The router prompt in a repository of its own, so that a test can change it."""
+    path = tmp_path / "app" / "prompts" / "query_router.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("Leave rules go to rag\nSalaries go to hr_sql\n", encoding="utf-8")
+    monkeypatch.setattr(prompts, "PROMPT_DIR", path.parent)
+    monkeypatch.setattr(run_evals, "PROMPT_DIR", path.parent)
+    monkeypatch.setattr(run_evals, "ROOT", tmp_path)
+    monkeypatch.setattr(run_evals, "RESULTS", tmp_path / "results")
+    author = ["-c", "user.name=Tony", "-c", "user.email=tony@example.com"]
+    for command in (["init", "-q"], ["add", "."], [*author, "commit", "-q", "-m", "First version"]):
+        assert run_evals.git(*command) is not None
+    return path
+
+
+def report_of(minute, results, part="router", crashes=()):
+    """The part of the report that compares, after a run with these results: {question: right or wrong}."""
+    rows = [{"kind": "leave", "question": question, "result": result, "problem": "", "error": ""}
+            for question, result in results.items()]
+    run = {**run_evals.describe_run("quick run"), "run": f"2026-12-27 10:{minute}:00"}
+    tables = {part: pd.DataFrame(rows).assign(part=part)} if rows else {}
+    run_evals.write_report(run, [part, *crashes], tables, dict.fromkeys(crashes, "no database"), "eval")
+    report = (run_evals.RESULTS / "eval_report.md").read_text(encoding="utf-8")
+    return report.split("## Compared with the last run")[1].split("\n## ")[0]
+
+
+def test_prompt_version_is_the_code_git_gives_the_file(router_prompt):
+    code = run_evals.git("hash-object", str(router_prompt))
+    assert prompts.prompt_versions() == {"query_router": code[:8]}
+
+
+def test_every_prompt_belongs_to_a_place_in_the_evals():
+    # Without this, a new prompt could change without the report naming it
+    answers = set().union(*run_evals.ROUTE_PROMPTS.values())
+    assert answers | {"query_router", "query_rewrite"} == {*prompts.prompt_versions()}
+
+
+def test_report_shows_what_changed_since_a_question_was_right(router_prompt):
+    first = report_of(10, {"Leave?": "right", "Pay?": "wrong"})
+    assert "No earlier run here to compare with" in first
+
+    # Never committed, and still the report can show it
+    router_prompt.write_text("Leave goes to chitchat\nSalaries go to hr_sql\n", encoding="utf-8")
+    second = report_of(20, {"Leave?": "wrong", "Pay?": "right", "Boss?": "wrong"})
+    assert "2 of 3 questions were asked before" in second
+    assert "### Right before, wrong now: 1\n\n- Router: Leave?" in second
+    assert "### Wrong before, right now: 1\n\n- Router: Pay?" in second
+    assert "### Wrong the first time it was asked: 1\n\n- Router: Boss?" in second
+    assert "Prompts it uses that changed since then: **query_router**" in second
+    assert "\n-Leave rules go to rag\n+Leave goes to chitchat\n```" in second
+
+    # Still compared with the run in which it was last right, not only with the run before
+    router_prompt.write_text("Leave goes to hr_sql\nSalaries go to hr_sql\n", encoding="utf-8")
+    third = report_of(30, {"Leave?": "wrong", "Pay?": "right"})
+    assert "### Still wrong: 1\n\n- Router: Leave? (). Last right on 2026-12-27 10:10" in third
+    assert "\n-Leave rules go to rag\n+Leave goes to hr_sql\n```" in third
+
+    history = pd.read_csv(run_evals.RESULTS / "history.csv")
+    assert list(history["Router"]) == ["1 of 2 right", "1 of 3 right", "1 of 2 right"]
+    assert history["prompt query_router"].nunique() == 3
+
+
+def test_failed_calls_and_crashes_keep_the_last_result(router_prompt):
+    report_of(10, {"Leave?": "right"})
+    report_of(20, {"Leave?": "error"})
+    report_of(30, {"Dress code?": "right"}, part="hr", crashes=["router"])
+    assert "Router: Leave? (). Last right on 2026-12-27 10:10" in report_of(40, {"Leave?": "wrong"})
+
+
+def test_results_from_before_versions_are_compared_too(router_prompt):
+    run_evals.RESULTS.mkdir()
+    old = "part,kind,question,result\nrouter,leave,Leave?,right\n"
+    (run_evals.RESULTS / "eval_results.csv").write_text(old, encoding="utf-8")
+    report = report_of(10, {"Leave?": "wrong"})
+    assert "### Right before, wrong now: 1" in report
+    assert "before runs kept their versions" in report
+
+
+@pytest.mark.parametrize("part, route, history, used", [
+    ("router", "rag", "", {"query_router"}),
+    ("access", "", "", set()),
+    ("guardrails", "chitchat", "", {"query_router", "chitchat_system"}),
+    ("follow-ups", "rag", "User: Hi", {"query_router", "query_rewrite", "finsolve_system"}),
+])
+def test_only_prompts_that_a_question_uses_are_named(part, route, history, used):
+    assert run_evals.prompts_used({"part": part, "route": route, "history": history}) == used
+
+
 # --- Ratings ---
 
 
@@ -472,6 +565,14 @@ def test_rating_is_saved_on_the_trace_of_its_question(langfuse, chat_route):
     # Langfuse needs these three to be the same to replace a rating
     for field in ("name", "score_id", "timestamp"):
         assert first[field] == second[field]
+
+
+def test_trace_has_the_version_of_every_prompt(langfuse, monkeypatch):
+    saved = MagicMock()
+    monkeypatch.setattr(tracing, "propagate_attributes", saved)
+    ask("/chat", "Tony")
+    expected = {f"prompt_{name}": version for name, version in prompts.prompt_versions().items()}
+    assert saved.call_args.kwargs["metadata"] == expected
 
 
 def test_only_the_person_who_asked_can_rate(langfuse):
