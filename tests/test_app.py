@@ -836,6 +836,7 @@ def test_question_over_the_daily_limit_never_reaches_the_ai(no_questions_yet, mo
 @pytest.mark.parametrize("route, broken", [
     ("rag", "rag_service._build_retriever"),
     ("hr_sql", "hr_sql_service._run_sql_with_retry"),
+    ("own_record", "own_record_service.stream_response"),
     ("chitchat", "chitchat_service._chain"),
 ])
 def test_failed_question_is_logged_in_the_words_the_alarm_looks_for(monkeypatch, caplog, chat_route, route, broken):
