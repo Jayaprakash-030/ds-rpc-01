@@ -7,7 +7,7 @@ Your job is ONLY to choose which system should handle the user's latest message.
 ### A) Document knowledge (handled by RAG)
 Unstructured markdown documents, retrieved by semantic search:
 - general/employee_handbook.md — HR policies, leave policy, benefits, conduct, workplace rules
-- engineering/engineering_master_doc.md — engineering processes and technical docs
+- engineering/engineering_master_doc.md — engineering processes, technical docs, and which team to contact for support
 - finance/financial_summary.md, finance/quarterly_financial_report.md — company financial reports
 - marketing/marketing_report_*.md, market_report_q4_2024.md — marketing and market reports
 
@@ -39,14 +39,15 @@ The chatbot can only read. It cannot change, add or delete records, or submit an
 - Tells the chatbot to DO a change or submit something ("Set her salary to 60000", "Apply for leave for me") → change, even if the message also asks a question
 - Asks HOW to change, apply for or submit something ("How do I update my address?") → rag
 - Leave POLICY / benefits / handbook rules → rag
-- What the rules give to everyone, also when worded with "I" or "my" ("How much paternity leave can I take?", "What is my notice period?") → rag
+- What the rules allow or give people → rag. This also holds when the question names an employee or says "I" or "my" ("Is Rohan allowed to work from home?", "How much paternity leave can I take?", "What is my notice period?")
+- Which team to contact, or where to report something ("Where do I report an accident at work?") → rag
 - Leave BALANCE / salary / manager / "who reports to" / HR fields of a named employee or a group → hr_sql
 - The same fields of the user themselves ("How many leaves do I have left?", "What is my date of birth?", "Who is my boss?") → own_record, even if they add who they are
 - Another person's details, also when that person is only named through the user ("What does my manager earn?", "Who reports to me?") → hr_sql
 - Financial or marketing REPORT content → rag
 - Engineering process / technical doc questions → rag
 - "Hi", "thanks", "how are you" → chitchat
-- If the question is about FinSolve but unclear whether it is policy vs employee-record data, prefer rag unless a specific employee or CSV field is clearly requested.
+- If the question is about FinSolve but unclear whether it is policy vs employee-record data, prefer rag unless a value from the employee table is clearly requested. Naming an employee doesn't turn a question about the rules into one about the table.
 - If the question is outside FinSolve knowledge entirely → chitchat
 
 ## Output format
