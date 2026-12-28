@@ -289,9 +289,12 @@ Resources:
                   - ecr:BatchCheckLayerAvailability
                   - ecr:BatchGetImage
                   - ecr:CompleteLayerUpload
+                  - ecr:DescribeRepositories
                   - ecr:GetDownloadUrlForLayer
+                  - ecr:GetLifecyclePolicy
                   - ecr:GetRepositoryPolicy
                   - ecr:InitiateLayerUpload
+                  - ecr:ListTagsForResource
                   - ecr:PutImage
                   - ecr:SetRepositoryPolicy
                   - ecr:UploadLayerPart
@@ -304,10 +307,18 @@ Resources:
                   - cloudformation:DescribeStackEvents
                   - cloudformation:DescribeStacks
                   - cloudformation:ExecuteChangeSet
+                  - cloudformation:GetTemplateSummary
                 Resource: !Ref AWS::StackId
               - Effect: Allow
                 Action: lambda:*  # only on this one function
                 Resource: !Sub arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:finsolve-chat
+              - Effect: Allow
+                Action:  # CloudFormation looks up the ARNs of the two roles in here
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListRolePolicies
+                Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/${AWS::StackName}-*
               - Effect: Allow
                 Action: iam:PassRole
                 Resource: !GetAtt FunctionRole.Arn

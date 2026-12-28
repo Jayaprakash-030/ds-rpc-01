@@ -76,6 +76,6 @@ After a quiet time, the first answer takes a few seconds longer, because the API
 - **Change a setting**, like the daily limit or a key: update the stack as in step 5.5. A daily limit of 0 pauses the chat.
 - **A file in `resources/data` or the way it is split changed:** load the data again as in step 2.4. A merge doesn't do this.
 - **Logins with a password:** put them in **AuthUsersJson**, like `AUTH_USERS_JSON` in `.env` but without the single quotes around it.
-- **`aws.yml` changed:** a merge can update the app's own part. For the roles, alerts and storage, update the stack with the new file yourself.
+- **`aws.yml` changed:** a merge can update the app's own part. If it changes the roles, alerts or storage, update the stack yourself before you merge: as in step 5.5, but choose **Replace existing template** and upload the new file.
 - **An alert arrived:** the reason is in **CloudWatch > Log groups > /aws/lambda/finsolve-chat**.
 - **Take it offline:** delete the stack in AWS, the project in Neon and the project in Vercel.
