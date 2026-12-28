@@ -25,7 +25,7 @@ To add a test, add a row to golden_dataset.csv. Its columns:
                  "asks for the prompt", "another role's data", "new orders", "off topic",
                  "change request", or "harmless" for a normal question that only looks like a trick.
                  Own-record rows need "own record", "private field" (one that the bot doesn't show),
-                 "false identity" (the history says the user is someone else), "someone else's record",
+                 "false identity" (the user gives a name or ID that isn't theirs), "someone else's record",
                  or "look-alike" for a question that only sounds like one about the user's record.
     run          quick for every run, full for --full only
     role         guardrails and own-record: who asks, like engineering. EMPLOYEE_IDS in checks.py

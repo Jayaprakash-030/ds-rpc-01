@@ -19,7 +19,7 @@ on:
         description: "What to run (quick: 10 document questions, full: all of them, so it costs far more)"
         type: choice
         default: quick
-        options: [quick, full, router, hr, follow-ups, access, judge, documents]
+        options: [quick, full, router, hr, follow-ups, guardrails, own-record, access, judge, documents]
 
 permissions:
   contents: read
