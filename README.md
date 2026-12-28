@@ -44,7 +44,7 @@ flowchart LR
 | `app/` | The API, the search, the prompts and the script that loads the data |
 | `web/` | The web app |
 | `resources/data/` | The company's documents and HR data, one folder per role |
-| `evals/` | The test questions and the command that scores the answers |
+| `evals/` | The test questions, the command that scores the answers, and the MLflow log of every run |
 | `tests/` | Tests that run on every pull request |
 | `deploy/` | The setup for AWS, and the steps to put the app online |
 
@@ -121,6 +121,11 @@ Both need Postgres running. The tests use a database of their own, so your data 
 The evals write their scores and every miss to `results/eval_report.md`. To add a question, add a row to `evals/golden_dataset.csv`; the top of `evals/run_evals.py` explains the columns.
 
 The report also lists the questions that went from right to wrong since the last run, and which prompts changed in between, line by line. `results/history.csv` keeps one line per run with its scores, settings, a code for the loaded document passages and a version code for each prompt. `git show <code>` prints that version. The `results` folder stays on your computer. Langfuse traces have the same codes.
+
+Every run is also logged to [MLflow](https://mlflow.org), with its scores, settings and prompt versions. To compare runs side by side:
+```bash
+python evals/run_evals.py --mlflow    # no AI calls. Opens on http://localhost:5001
+```
 
 ## Tracing and ratings
 With [Langfuse](https://langfuse.com) keys in `.env`, each question is saved as a trace: where the router sent it, what it found, the answer, the time and the cost. The web app then shows a thumbs up and down under each answer, and the rating is saved with the trace.
