@@ -123,4 +123,4 @@ The report also lists the questions that went from right to wrong since the last
 With [Langfuse](https://langfuse.com) keys in `.env`, each question is saved as a trace: where the router sent it, what it found, the answer, the time and the cost. The web app then shows a thumbs up and down under each answer, and the rating is saved with the trace.
 
 ## Hosting
-The API runs on AWS Lambda, the web app on Vercel and the database on Neon, and every merge to `main` goes online by itself. The demo's role buttons and its daily limit are settings, and both are off unless you turn them on. The steps are in [`deploy/README.md`](deploy/README.md).
+The API runs on AWS Lambda, the web app on Vercel and the database on Neon, and every merge to `main` goes online by itself. There, the login page has a button for each role, and all visitors together can ask 100 questions a day. On your own computer both are off. The steps are in [`deploy/README.md`](deploy/README.md).
