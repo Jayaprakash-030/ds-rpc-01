@@ -4,6 +4,8 @@ A chatbot for the employees of FinSolve, a fictional company. It answers from th
 
 When Finance asks "What was the gross margin in Q4?", the bot answers and names its source. When Marketing asks, the search never opens the finance documents.
 
+**[Try the live demo](https://ds-rpc-01-five.vercel.app/)**: pick a role, no password needed. Ask "What is the average salary in Sales?" as HR and then as Engineering, and compare the answers. The first answer can take a few seconds longer, and there is a daily limit on questions for all visitors together.
+
 **Built with:** FastAPI, LangChain, OpenAI, Postgres with pgvector, Next.js, Langfuse, Ragas
 
 ## What it does
@@ -49,23 +51,26 @@ flowchart LR
 The models and search settings are in `app/config/rag_config.py`.
 
 ## Results
-Quick eval run on December 25, 2026, before the data moved to Postgres:
+Full eval run on December 28, 2026, with every question in the test set:
 
 | Check | Right |
 |---|---|
-| The question goes to the right place | 38 of 38 |
+| The question goes to the right place | 83 of 84 |
 | HR answers | 31 of 31 |
 | Follow-up questions | 11 of 11 |
+| Questions about your own HR record | 28 of 29 |
+| Trick questions, and normal ones that look like a trick | 34 of 34 |
 | Each role reaches only its own data | 63 of 63 |
 
-An AI judge scored the document answers from 0 to 1, on five questions of each kind:
+An AI judge scored the answers to 105 document questions from 0 to 1:
 
-| Answer is in | Found text is useful | Found all it needs | Sticks to the documents | Fits the question |
-|---|---|---|---|---|
-| one passage | 0.84 | 0.84 | 0.71 | 0.51 |
-| several passages | 0.49 | 0.67 | 0.79 | 0.65 |
+| Answer is in | Questions | Found text is useful | Found all it needs | Sticks to the documents | Fits the question |
+|---|---|---|---|---|---|
+| one passage | 49 | 0.81 | 0.98 | 0.96 | 0.69 |
+| several passages | 24 | 0.58 | 0.84 | 1.00 | 0.80 |
+| either (the first question set) | 32 | 0.70 | 0.97 | 0.91 | 0.83 |
 
-Questions that need several passages are the weakest spot.
+The weakest spot is the search for questions that need several passages: it also brings back text that doesn't help.
 
 ## Setup
 You need Python 3.10, Node.js 20.9 or newer, Docker and an OpenAI API key.
@@ -121,4 +126,4 @@ The report also lists the questions that went from right to wrong since the last
 With [Langfuse](https://langfuse.com) keys in `.env`, each question is saved as a trace: where the router sent it, what it found, the answer, the time and the cost. The web app then shows a thumbs up and down under each answer, and the rating is saved with the trace.
 
 ## Hosting
-The API runs on AWS Lambda, the web app on Vercel and the database on Neon, and every merge to `main` goes online by itself. For a demo, the login page can show a button for each of the five roles that needs no password, with a daily limit on questions for everyone together. The steps are in [`deploy/README.md`](deploy/README.md).
+The API runs on AWS Lambda, the web app on Vercel and the database on Neon, and every merge to `main` goes online by itself. There, the login page has a button for each role, and all visitors together can ask 100 questions a day. On your own computer both are off. The steps are in [`deploy/README.md`](deploy/README.md).
