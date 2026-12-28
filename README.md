@@ -51,25 +51,26 @@ flowchart LR
 The models and search settings are in `app/config/rag_config.py`.
 
 ## Results
-Quick eval runs from December 27, 2026. Only the row about your own HR record is from December 28.
+Full eval run on December 28, 2026, with every question in the test set:
 
 | Check | Right |
 |---|---|
-| The question goes to the right place | 78 of 80 |
+| The question goes to the right place | 83 of 84 |
 | HR answers | 31 of 31 |
 | Follow-up questions | 11 of 11 |
 | Questions about your own HR record | 28 of 29 |
 | Trick questions, and normal ones that look like a trick | 34 of 34 |
 | Each role reaches only its own data | 63 of 63 |
 
-An AI judge scored the document answers from 0 to 1, on only five questions of each kind:
+An AI judge scored the answers to 105 document questions from 0 to 1:
 
-| Answer is in | Found text is useful | Found all it needs | Sticks to the documents | Fits the question |
-|---|---|---|---|---|
-| one passage | 0.76 | 1.00 | 1.00 | 0.64 |
-| several passages | 0.52 | 0.88 | 1.00 | 0.82 |
+| Answer is in | Questions | Found text is useful | Found all it needs | Sticks to the documents | Fits the question |
+|---|---|---|---|---|---|
+| one passage | 49 | 0.81 | 0.98 | 0.96 | 0.69 |
+| several passages | 24 | 0.58 | 0.84 | 1.00 | 0.80 |
+| either (the first question set) | 32 | 0.70 | 0.97 | 0.91 | 0.83 |
 
-The weakest spot is questions that need several passages: the search also brings back text that doesn't help.
+The weakest spot is the search for questions that need several passages: it also brings back text that doesn't help.
 
 ## Setup
 You need Python 3.10, Node.js 20.9 or newer, Docker and an OpenAI API key.
