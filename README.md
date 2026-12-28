@@ -4,6 +4,8 @@ A chatbot for the employees of FinSolve, a fictional company. It answers from th
 
 When Finance asks "What was the gross margin in Q4?", the bot answers and names its source. When Marketing asks, the search never opens the finance documents.
 
+**[Try the live demo](https://ds-rpc-01-five.vercel.app/)**: pick a role, no password needed. Ask "What is the average salary in Sales?" as HR and then as Engineering, and compare the answers. The first answer can take a few seconds longer, and there is a daily limit on questions for all visitors together.
+
 **Built with:** FastAPI, LangChain, OpenAI, Postgres with pgvector, Next.js, Langfuse, Ragas
 
 ## What it does
@@ -121,4 +123,4 @@ The report also lists the questions that went from right to wrong since the last
 With [Langfuse](https://langfuse.com) keys in `.env`, each question is saved as a trace: where the router sent it, what it found, the answer, the time and the cost. The web app then shows a thumbs up and down under each answer, and the rating is saved with the trace.
 
 ## Hosting
-The API runs on AWS Lambda, the web app on Vercel and the database on Neon, and every merge to `main` goes online by itself. For a demo, the login page can show a button for each of the five roles that needs no password, with a daily limit on questions for everyone together. The steps are in [`deploy/README.md`](deploy/README.md).
+The API runs on AWS Lambda, the web app on Vercel and the database on Neon, and every merge to `main` goes online by itself. The demo's role buttons and its daily limit are settings, and both are off unless you turn them on. The steps are in [`deploy/README.md`](deploy/README.md).
