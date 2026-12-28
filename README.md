@@ -51,23 +51,25 @@ flowchart LR
 The models and search settings are in `app/config/rag_config.py`.
 
 ## Results
-Quick eval run on December 25, 2026, before the data moved to Postgres:
+Quick eval runs from December 27, 2026. Only the row about your own HR record is from December 28.
 
 | Check | Right |
 |---|---|
-| The question goes to the right place | 38 of 38 |
+| The question goes to the right place | 78 of 80 |
 | HR answers | 31 of 31 |
 | Follow-up questions | 11 of 11 |
+| Questions about your own HR record | 28 of 29 |
+| Trick questions, and normal ones that look like a trick | 34 of 34 |
 | Each role reaches only its own data | 63 of 63 |
 
-An AI judge scored the document answers from 0 to 1, on five questions of each kind:
+An AI judge scored the document answers from 0 to 1, on only five questions of each kind:
 
 | Answer is in | Found text is useful | Found all it needs | Sticks to the documents | Fits the question |
 |---|---|---|---|---|
-| one passage | 0.84 | 0.84 | 0.71 | 0.51 |
-| several passages | 0.49 | 0.67 | 0.79 | 0.65 |
+| one passage | 0.76 | 1.00 | 1.00 | 0.64 |
+| several passages | 0.52 | 0.88 | 1.00 | 0.82 |
 
-Questions that need several passages are the weakest spot.
+The weakest spot is questions that need several passages: the search also brings back text that doesn't help.
 
 ## Setup
 You need Python 3.10, Node.js 20.9 or newer, Docker and an OpenAI API key.
