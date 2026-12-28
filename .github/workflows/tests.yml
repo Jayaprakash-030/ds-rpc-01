@@ -58,6 +58,23 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The image includes the Lambda adapter from Amazon's public store, which sometimes refuses GitHub's shared machines.
+      # So GitHub keeps a copy, until no run has used it for 7 days
+      - name: Read the adapter's name and version from the Dockerfile
+        run: echo "ADAPTER=$(grep --only-matching 'public.ecr.aws/[^ ]*' Dockerfile_api)" >> "$GITHUB_ENV"
+      - name: Look for a saved copy of that version
+        uses: actions/cache@v6  # also saves a new copy at the end of the job
+        with:
+          path: ~/adapter.tar
+          key: ${{ env.ADAPTER }}
+      - name: Load the copy, or download the adapter
+        run: |
+          if [ -f ~/adapter.tar ]; then
+            docker load --input ~/adapter.tar
+          else
+            docker pull "$ADAPTER"
+            docker save "$ADAPTER" --output ~/adapter.tar
+          fi
       - name: Build the image
         run: docker build --provenance=false -f Dockerfile_api -t backend .
       - name: Check that the app starts from the image alone
